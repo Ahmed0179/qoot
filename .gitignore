@@ -1,0 +1,6 @@
+dist/
+node_modules/
+tests/shots/
+__pycache__/
+.DS_Store
+data/
