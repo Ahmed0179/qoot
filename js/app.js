@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Config ================= */
-  const VERSION = '2.5.0';
+  const VERSION = '2.5.1';
   // Set to your repository URL (e.g. 'https://github.com/you/qoot') to show a link in Settings.
   const REPO_URL = 'https://github.com/Ahmed0179/qoot';
   const STORE_KEY = 'qoot:v1';
@@ -1955,7 +1955,7 @@ ${text}`;
   const ACC = { user: null, cfg: { google: null, reset: false }, mode: 'login', busy: false, offline: false, reset: null, gis: null };
   try { ACC.user = JSON.parse(localStorage.getItem(ACCT_KEY) || 'null'); } catch (e) { ACC.user = null; }
   { const m = location.search.match(/[?&]reset=([\w-]{20,})/); if (m) { ACC.reset = m[1]; ACC.mode = 'reset'; } }
-  const needAuth = () => SERVER && (!ACC.user || ACC.mode === 'reset');
+  const needAuth = () => SERVER && ((!ACC.user && !S.demo) || ACC.mode === 'reset'); // demo data opens the app without an account (and is never synced)
   async function apiCall(method, p, body) {
     const ctl = window.AbortController ? new AbortController() : null, tm = setTimeout(() => ctl && ctl.abort(), 15000);
     let r;
@@ -2053,7 +2053,8 @@ ${text}`;
       ${m === 'signup' ? `<p class="fine">${T('authPwHint')}</p>` : ''}
       <p class="err" id="auth-err" role="alert"></p>
       <button type="submit" class="btn primary big">${T(m === 'signup' ? 'authSignupDo' : 'authLoginDo')}</button>
-      ${m === 'login' && ACC.cfg.reset ? `<button type="button" class="btn link" data-act="authMode" data-v="forgot">${T('authForgot')}</button>` : ''}</form>`;
+      ${m === 'login' && ACC.cfg.reset ? `<button type="button" class="btn link" data-act="authMode" data-v="forgot">${T('authForgot')}</button>` : ''}
+      ${m === 'login' ? `<button type="button" class="btn big" data-act="demo">${T('obDemo')}</button>` : ''}</form>`;
     return `<main class="onboard auth-page"><div class="ob-head"><div class="brand">${wordmark('wm-hero')}${betaTag()}</div>${seg('lang', Object.keys(I18N).map(k => [k, I18N[k].label]), lang())}</div>
       ${nightScene()}<h1 class="ob-t">${T('authTitle')}</h1><p class="lede">${T('authBody')}</p>
       ${ACC.offline ? `<p class="fine center">${T('authOffline')}</p>` : ''}${form}

@@ -1,6 +1,6 @@
 {
   "name": "qoot",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "private": true,
   "description": "Qoot: calories, macros, water, workouts and weight tracker",
   "main": "server.js",
