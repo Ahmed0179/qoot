@@ -89,6 +89,18 @@ PORT=8000 node server.js
 
 يشتغل كذلك على Netlify أو Cloudflare Pages أو أي استضافة ملفات ثابتة. التثبيت والعمل بدون إنترنت ومسح الباركود بالكاميرا تحتاج رابط `https`.
 
+## متابعة النشاط والخطوات (اختيارية)
+
+بعد إنشاء الحساب تظهر خطوة اختيارية تسأل عمّا تريد متابعته، ويمكن تخطيها. وفي **الإعدادات ← متابعة النشاط** ثلاثة خيارات مستقلة تُفعَّل أو تُوقَف في أي وقت:
+
+- **النشاط والتمارين**: المشي والجري والدراجة والسباحة والحديد بالدقائق والسعرات.
+- **بيانات الساعة أو جهاز اللياقة**: تُدخل «الإجمالي» من ساعتك يدويًا، ويحسب قوت العجز اليومي.
+- **الخطوات اليومية**: تسجّل خطوات اليوم، وتحدد هدفًا (8,000 افتراضيًا)، وتتابع التقدّم في الرئيسية وصفحة النشاط والتقارير.
+
+إيقاف أي خيار يخفيه فقط، ولا يحذف ما سجّلته. تُحفظ الاختيارات في `settings.track` والخطوات في `days[يوم].steps`، وتتزامن مع حسابك مثل بقية بياناتك.
+
+**التكاملات المدعومة فعلًا: لا يوجد ربط مباشر بأي ساعة أو منصة.** قوت تطبيق ويب، وApple Health وHealth Connect متاحان للتطبيقات الأصلية فقط، وربط قارمن أو Google Health API (بديل Fitbit) يحتاج موافقة الشركة ومراجعة أمنية وخادمًا يستقبل البيانات. لذلك لا يطلب قوت أي صلاحية، والإدخال يدوي من تطبيق الساعة أو الصحة.
+
 ## ملاحظات
 
 - **النشاط ينكتب يدويًا**: ما فيه طريقة يتصل فيها الموقع مباشرة بساعتك (قارمن أو غيرها) لأنه يحتاج خادم وتصريح من الشركة المصنّعة، والتطبيق مصمم بدون خادم خلاص. تفتح تطبيق الساعة أو الصحة، تشوف الدقائق والسعرات المحروقة لنشاطك، وتكتبها هنا — نفس فكرة الوزن والخطوات القديمة.
@@ -173,6 +185,8 @@ tests/e2e.py              اختبار آلي في المتصفح (Playwright)
 **Privacy:** on the site, each person's data is kept in their account on the server (no other user can see it), with a copy in the browser for offline use; photos and the AI key stay on the device. Besides that, only two things leave your device, when you ask for them: Open Food Facts searches (the search words or barcode), and AI requests (the foods that weren't matched, plus your saved foods and their values) to the provider you chose.
 
 **On the Claude link** browser storage can be wiped, so if you own the link (or it's shared with you as an editor) and you're signed in, a copy of your data is also kept in your own private space of the link's database on Claude. It comes back after a cleared browser and follows you to other devices. Photos and the AI key never leave your browser. People on the public link without edit access keep their data in their browser, and the app nudges them to save a backup every week.
+
+**Activity and steps (optional):** after creating an account, an optional step asks what you want to follow, and you can skip it. *Settings → Activity tracking* has three independent switches you can change any time: **activity and workouts**, **watch or fitness device data** (the watch's Total, entered by hand, for the daily deficit), and **daily steps** (today's count, a goal that defaults to 8,000, and progress on Home, the Activity page and Reports). Turning one off only hides it; nothing you logged is deleted. Choices live in `settings.track`, steps in `days[day].steps`, and both sync with your account. **Supported integrations: none.** Apple Health and Health Connect are only available to native apps, and Garmin's API or the Google Health API (Fitbit's successor) need company approval, a security review and a receiving server. Qoot asks for no permission; you copy the numbers from your watch or health app.
 
 **Notes:** workouts are entered by hand — there's no direct link between the app and a smartwatch (Garmin or otherwise), since that needs a backend and the manufacturer's API approval, and Qoot is deliberately backend-free. Open your watch or health app, read off the minutes and calories burned, and type them in. Barcode scanning uses `BarcodeDetector`, or loads [barcode-detector](https://github.com/Sec-ant/barcode-detector) on first scan where it's missing; you can always type the number.
 

@@ -1,13 +1,13 @@
 /* Qoot service worker: keeps the app working offline.
    Change VERSION whenever you change any file listed in ASSETS. */
-const VERSION = 'qoot-2.5.1';
+const VERSION = 'qoot-2.6.0';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=2.5.1',
-  './js/i18n.js?v=2.5.1',
-  './js/brand.js?v=2.5.1',
-  './js/app.js?v=2.5.1',
+  './css/styles.css?v=2.6.0',
+  './js/i18n.js?v=2.6.0',
+  './js/brand.js?v=2.6.0',
+  './js/app.js?v=2.6.0',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

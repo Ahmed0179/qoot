@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Config ================= */
-  const VERSION = '2.5.1';
+  const VERSION = '2.6.0';
   // Set to your repository URL (e.g. 'https://github.com/you/qoot') to show a link in Settings.
   const REPO_URL = 'https://github.com/Ahmed0179/qoot';
   const STORE_KEY = 'qoot:v1';
@@ -64,6 +64,7 @@
   const NF1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const fmtL1 = ml => NF1.format(round(ml / 1000, 1)); // "1.0 / 3.0 L" so it never reads as a fraction
   const fmtK = v => (v >= 10000 ? fmt(v / 1000, 1) + 'k' : fmt(v));
+  const fmtKs = v => (v >= 1000 ? fmt(v / 1000, 1) + 'k' : fmt(v)); // steps in a narrow bar: 7.2k
 
   const pad = n => String(n).padStart(2, '0');
   const dkey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -139,8 +140,10 @@
   function defaultState() {
     return {
       v: 2, onboarded: false, demo: false,
-      settings: { lang: 'ar', name: '', weekStart: 0, restDays: [], autoKcal: true, ai: { provider: 'none', key: '', model: '', base: '' } },
-      goals: { k: 2110, p: 150, f: 70, c: 220, water: 3000 },
+      settings: { lang: 'ar', name: '', weekStart: 0, restDays: [], autoKcal: true, ai: { provider: 'none', key: '', model: '', base: '' },
+        // What the person chose to follow (each one optional), and whether they've seen the setup step that asks.
+        track: { workouts: true, watch: false, steps: false }, trackAsked: false },
+      goals: { k: 2110, p: 150, f: 70, c: 220, water: 3000, steps: 8000 },
       profile: { sex: 'male', age: 30, height: 170, weight: 75, activity: 1.55, goal: 'maintain', rate: 0.5 },
       foods: [], meals: [], days: {}, weeks: {},
     };
@@ -149,6 +152,9 @@
     const o = Object.assign(defaultState(), d);
     o.settings = Object.assign(defaultState().settings, d.settings || {});
     o.settings.ai = Object.assign(defaultState().settings.ai, (d.settings && d.settings.ai) || {});
+    const hadTrack = !!(d.settings && d.settings.track && typeof d.settings.track === 'object');
+    o.settings.track = Object.assign(defaultState().settings.track, hadTrack ? d.settings.track : {});
+    for (const k of Object.keys(o.settings.track)) o.settings.track[k] = !!o.settings.track[k];
     o.goals = Object.assign(defaultState().goals, d.goals || {});
     o.profile = Object.assign(defaultState().profile, d.profile || {});
     if (!Array.isArray(o.settings.restDays)) o.settings.restDays = [];
@@ -164,13 +170,24 @@
           (+x.steps > 0 ? [{ id: uid(), type: 'other', mins: null, kcal: round(+x.steps * 0.04), t: parseKey(k).getTime() + 12 * 3600000, legacy: true }] : []),
         weight: +x.weight > 0 ? +x.weight : null,
         burn: +x.burn > 0 ? Math.round(+x.burn) : null, // the day's total burn from the watch
+        // The day's steps, typed in from a watch or phone. (Version 1's steps were turned into a workout above.)
+        steps: Array.isArray(x.workouts) && +x.steps > 0 ? Math.min(200000, Math.round(+x.steps)) : null,
       };
     }
+    // Data from before the tracking preferences: someone already set up has seen enough setup, and anyone
+    // who used the watch total keeps seeing it.
+    if (!hadTrack) {
+      if (o.onboarded && !(d.settings && 'trackAsked' in d.settings)) o.settings.trackAsked = true;
+      if (Object.values(o.days).some(x => x.burn > 0)) o.settings.track.watch = true;
+      if (Object.values(o.days).some(x => x.steps > 0)) o.settings.track.steps = true;
+    }
+    o.settings.trackAsked = !!o.settings.trackAsked;
+    const sg = num(o.goals.steps); o.goals.steps = sg >= 500 && sg <= 100000 ? Math.round(sg) : 8000;
     // Version 1 kept weight in the weekly rating; it now lives on the day.
     for (const [ws, c] of Object.entries(o.weeks)) {
       if (c && +c.w > 0) {
         const has = Array.from({ length: 7 }, (_, i) => addDays(ws, i)).some(k => o.days[k] && o.days[k].weight);
-        if (!has) { o.days[ws] = o.days[ws] || { log: [], water: [], workouts: [], weight: null, burn: null }; o.days[ws].weight = +c.w; }
+        if (!has) { o.days[ws] = o.days[ws] || { log: [], water: [], workouts: [], weight: null, burn: null, steps: null }; o.days[ws].weight = +c.w; }
         delete c.w;
       }
     }
@@ -233,11 +250,12 @@
     add: null, addTab: 'ai', lg: null, me: null, fe: null, qk: null, ci: null, wt: null, ai: null, off: null, scan: null,
     calc: { ppk: 2, fat: 25 },
     wkType: null, wkMins: '', wkKcal: '', wkName: '', wkDay: undefined, gym: null, burnIn: null,
+    stepsIn: null, obStep: 1, trackBefore: null,
   };
 
   function dayGet(k, create) {
     let d = S.days[k];
-    if (!d) { d = { log: [], water: [], workouts: [], weight: null, burn: null }; if (create) S.days[k] = d; }
+    if (!d) { d = { log: [], water: [], workouts: [], weight: null, burn: null, steps: null }; if (create) S.days[k] = d; }
     return d;
   }
   function guessType() { const h = new Date().getHours(); return h >= 4 && h < 11 ? 'breakfast' : h < 16 && h >= 11 ? 'lunch' : h >= 16 && h < 19 ? 'snack' : 'dinner'; }
@@ -337,6 +355,10 @@
   const dayTotals = k => { const d = S.days[k]; return d ? sum4(d.log.map(entryTotal)) : Z(); };
   const waterOf = k => { const d = S.days[k]; return d ? d.water.reduce((a, w) => a + w.ml, 0) : 0; };
   const workoutsOf = k => { const d = S.days[k]; return d && Array.isArray(d.workouts) ? d.workouts : []; };
+  const stepsOf = k => { const d = S.days[k]; return d && d.steps > 0 ? d.steps : 0; };
+  // Tracking preferences: workouts, the watch's daily total, steps. The Activity tab exists while any is on.
+  const track = () => S.settings.track;
+  const tracksActivity = () => { const x = track(); return x.workouts || x.watch || x.steps; };
   const burnedOf = k => workoutsOf(k).reduce((a, w) => a + (+w.kcal || 0), 0);
   // The watch's total for the day (resting + active, e.g. Garmin's "Total"). It already counts the workouts.
   const burnOf = k => { const d = S.days[k]; return d && d.burn > 0 ? d.burn : null; };
@@ -398,7 +420,7 @@
   const hasLog = k => !!(S.days[k] && S.days[k].log.length);
   function goals() {
     const g = S.goals, k = S.settings.autoKcal ? Math.round(kcalOf({ p: +g.p || 0, c: +g.c || 0, f: +g.f || 0 })) : (+g.k || 0);
-    return { k, p: +g.p || 0, f: +g.f || 0, c: +g.c || 0, water: +g.water || 0 };
+    return { k, p: +g.p || 0, f: +g.f || 0, c: +g.c || 0, water: +g.water || 0, steps: +g.steps || 0 };
   }
   const entryPhoto = e => e.photo || (e.kind === 'meal' && mealById(e.ref) ? mealById(e.ref).photo : null);
 
@@ -436,7 +458,7 @@
     const tk = todayKey(), past = days.filter(k => k <= tk), logged = past.filter(hasLog), g = goals();
     const avg = logged.length ? mul(sum4(logged.map(dayTotals)), 1 / logged.length) : null;
     const within = logged.filter(k => g.k > 0 && Math.abs(dayTotals(k).k - g.k) <= g.k * 0.1).length;
-    const wd = past.filter(k => waterOf(k) > 0), xd = past.filter(k => burnedOf(k) > 0), wt = past.filter(weightOf), bd = past.filter(burnOf);
+    const wd = past.filter(k => waterOf(k) > 0), xd = past.filter(k => burnedOf(k) > 0), wt = past.filter(weightOf), bd = past.filter(burnOf), sd = past.filter(stepsOf);
     return {
       past, logged, avg, within,
       watch: bd.length ? bd.reduce((a, k) => a + burnOf(k), 0) / bd.length : null, watchDays: bd.length, bal: balanceOver(days),
@@ -444,6 +466,8 @@
       waterHit: past.filter(k => g.water > 0 && waterOf(k) >= g.water).length,
       burned: xd.length ? xd.reduce((a, k) => a + burnedOf(k), 0) / xd.length : null,
       burnedTotal: past.reduce((a, k) => a + burnedOf(k), 0),
+      steps: sd.length ? sd.reduce((a, k) => a + stepsOf(k), 0) / sd.length : null, stepsDays: sd.length,
+      stepsHit: past.filter(k => g.steps > 0 && stepsOf(k) >= g.steps).length,
       wFirst: wt.length ? weightOf(wt[0]) : null, wLast: wt.length ? weightOf(wt[wt.length - 1]) : null, wDays: wt,
     };
   }
@@ -582,12 +606,13 @@
   function render() {
     document.documentElement.lang = lang();
     document.documentElement.dir = I18N[lang()].dir;
-    appEl.innerHTML = needAuth() ? viewAuth() : S.onboarded ? `<main class="view view-${UI.tab}" id="view">${VIEWS[UI.tab]()}</main>${nav()}` : viewOnboarding();
+    if (UI.tab === 'workout' && !tracksActivity()) UI.tab = 'home';
+    appEl.innerHTML = needAuth() ? viewAuth() : S.onboarded ? `<main class="view view-${UI.tab}" id="view">${VIEWS[UI.tab]()}</main>${nav()}` : UI.obStep === 2 ? viewTrackSetup() : viewOnboarding();
     afterRender();
   }
   function nav() {
-    const items = [['home', 'home'], ['water', 'drop'], ['workout', 'dumbbell'], ['reports', 'chart'], ['settings', 'sliders']];
-    return `<nav class="nav" aria-label="${T('navLabel')}"><div class="nav-in">${items.map(([id, ic]) => {
+    const items = [['home', 'home'], ['water', 'drop'], ['workout', 'dumbbell'], ['reports', 'chart'], ['settings', 'sliders']].filter(([id]) => id !== 'workout' || tracksActivity());
+    return `<nav class="nav" aria-label="${T('navLabel')}"><div class="nav-in" style="--n:${items.length}">${items.map(([id, ic]) => {
       const on = UI.tab === id;
       return `<button type="button" class="nv${on ? ' on' : ''}" id="tab-${id}" data-act="tab" data-tab="${id}" aria-label="${T('tab_' + id)}"${on ? ' aria-current="page"' : ''}>${spr(ic)}<span>${T('tab_' + id)}</span></button>`;
     }).join('')}</div></nav>`;
@@ -649,9 +674,16 @@
     const act = !n ? `<b class="cta">${T('logWorkout')}</b>`
       : burned > 0 ? `<b dir="ltr">${fmt(burned)}<small> kcal</small></b><span class="tsub">${esc(tn('sessions', n))}</span>`
         : `<b class="tw">${esc(tn('sessions', n))}</b>${sets ? `<span class="tsub">${esc(tn('n_set', sets))}</span>` : ''}`;
-    return `<div class="tiles">
-      <button type="button" class="tile t-w" data-act="tab" data-tab="water">${spr('drop')}<span class="tl">${T('water')}</span><b dir="ltr">${fmtL1(w)}<small> / ${fmtL1(g.water)} L</small></b>${pbar('w', g.water ? w / g.water : 0, 8)}</button>
-      <button type="button" class="tile t-x" data-act="tab" data-tab="workout">${spr('dumbbell')}<span class="tl">${T('workout')}</span>${act}</button>
+    const tr = track(), watch = burnOf(k), st = stepsOf(k);
+    // With only the watch followed, the activity tile shows the watch's total instead of workouts.
+    const actWatch = !tr.workouts ? (watch ? `<b dir="ltr">${fmt(watch)}<small> kcal</small></b><span class="tsub">${T('watchBurn')}</span>` : `<b class="cta">${T('watchLog')}</b>`) : act;
+    const tilesHtml = [
+      `<button type="button" class="tile t-w" data-act="tab" data-tab="water">${spr('drop')}<span class="tl">${T('water')}</span><b dir="ltr">${fmtL1(w)}<small> / ${fmtL1(g.water)} L</small></b>${pbar('w', g.water ? w / g.water : 0, 8)}</button>`,
+      tr.workouts || tr.watch ? `<button type="button" class="tile t-x" data-act="tab" data-tab="workout">${spr('dumbbell')}<span class="tl">${T('workout')}</span>${actWatch}</button>` : '',
+      tr.steps ? `<button type="button" class="tile t-s" id="steps-tile" data-act="tab" data-tab="workout">${spr('shoe')}<span class="tl">${T('steps')}</span>${st ? `<b dir="ltr">${fmtK(st)}<small> / ${fmtK(g.steps)}</small></b>` : `<b class="cta">${T('stepsLog')}</b>`}${pbar('s', g.steps ? st / g.steps : 0, 8)}</button>` : '',
+    ].filter(Boolean);
+    return `<div class="tiles" style="--cols:${tilesHtml.length + 1 === 4 ? 2 : tilesHtml.length + 1}">
+      ${tilesHtml.join('')}
       <button type="button" class="tile t-wt" id="weight-tile" data-act="openWeight">${spr('scale')}<span class="tl">${T('weight')}</span>${wt ? `<b dir="ltr">${fmt(wt, 1)}<small> kg</small></b><span class="tsub">${T('today')}</span>` : last ? `<b dir="ltr" class="dim">${fmt(last[1], 1)}<small> kg</small></b><span class="tsub">${T('weightAdd')}</span>` : `<b class="cta">${T('weightAdd')}</b>`}</button>
     </div>`;
   }
@@ -682,14 +714,15 @@
 
   /* ================= Water, workouts ================= */
   function weekBars(m) {
-    const days = weekDays(weekStart(UI.date)), g = m === 'w' ? goals().water : 0, val = m === 'w' ? waterOf : burnedOf;
+    const days = weekDays(weekStart(UI.date)), g = m === 'w' ? goals().water : m === 's' ? goals().steps : 0, val = m === 'w' ? waterOf : m === 's' ? stepsOf : burnedOf;
     const vals = days.map(val), max = Math.max(g * 1.15, ...vals, 1), tk = todayKey();
-    const st = streak(k => m === 'w' ? g > 0 && val(k) >= g : workoutsOf(k).length > 0);
-    return `<h2 class="ch">${T('thisWeek')}</h2>
-      <div class="wb">${days.map((k, i) => `<div class="wb-c${k === UI.date ? ' sel' : ''}"><span class="wb-v" dir="ltr">${vals[i] ? (m === 'w' ? fmtL(vals[i]) : fmtK(vals[i])) : ''}</span>
+    const st = streak(k => m === 'x' ? workoutsOf(k).length > 0 : g > 0 && val(k) >= g);
+    const streakKey = { w: ['streak', 'noStreakW'], x: ['streakX', 'noStreakX'], s: ['streakS', 'noStreakS'] }[m];
+    return `<h2 class="ch">${m === 's' ? `${spr('shoe', 'spr c-s')}${T('stepsWeek')}` : T('thisWeek')}</h2>
+      <div class="wb">${days.map((k, i) => `<div class="wb-c${k === UI.date ? ' sel' : ''}"><span class="wb-v" dir="ltr">${vals[i] ? (m === 'w' ? fmtL(vals[i]) : m === 's' ? fmtKs(vals[i]) : fmtK(vals[i])) : ''}</span>
         <span class="wb-bar">${g ? `<i class="wb-g" style="bottom:${(g / max * 100).toFixed(1)}%"></i>` : ''}<i class="wb-f b-${m}${k > tk ? ' fut' : ''}" style="height:${(vals[i] / max * 100).toFixed(1)}%"></i></span>
         <span class="wb-d">${esc(wdShort(k))}</span></div>`).join('')}</div>
-      <p class="fine">${st >= 2 ? T(m === 'w' ? 'streak' : 'streakX', { days: tn('days', st) }) : T(m === 'w' ? 'noStreakW' : 'noStreakX')}</p>`;
+      <p class="fine">${st >= 2 ? T(streakKey[0], { days: tn('days', st) }) : T(streakKey[1])}</p>`;
   }
   function viewWater() {
     const k = UI.date, v = waterOf(k), g = goals().water, pct = g > 0 ? v / g : 0;
@@ -740,16 +773,40 @@
           ${ty === 'other' ? `<label class="field grow"><span>${T('workoutName')}</span><input id="wk-name" maxlength="40" autocomplete="off" value="${esc(UI.wkName)}" placeholder="${T('optional')}" data-in="wkName"></label>` : ''}
           <button type="submit" class="btn primary wide">${spr('plus')}<span>${T('add')}</span></button></form>
         ${gym ? `<button type="button" class="btn wide" id="gym-start" data-act="openGym">${spr('list')}<span>${T('gymDetail')}</span></button><p class="fine">${T('gymQuickNote')}</p>` : `<p class="fine">${T('workoutNote')}</p>`}`;
-    return `${topbar(dateNav())}
-      <section class="card hero hero-x"><span class="hero-l">${spr('dumbbell')}${T('workout')}</span>
+    const tr = track();
+    const hero = tr.workouts ? `<section class="card hero hero-x"><span class="hero-l">${spr('dumbbell')}${T('workout')}</span>
         <p class="hero-n"><span dir="ltr"><b id="workout-n">${fmt(burned)}</b><span> kcal</span></span></p>
-        <div class="stats3"><div><b dir="ltr">${fmt(mins)}</b><span>${T('minutes')}</span></div><div><b dir="ltr">${list.length}</b><span>${T('sessionsLabel')}</span></div><div><b dir="ltr">${fmt(dayTotals(k).k)}</b><span>${T('eatenToday')}</span></div></div></section>
-      ${balanceCard(k)}
-      <section class="card"><h2 class="ch">${T('addWorkout')}</h2>
+        <div class="stats3"><div><b dir="ltr">${fmt(mins)}</b><span>${T('minutes')}</span></div><div><b dir="ltr">${list.length}</b><span>${T('sessionsLabel')}</span></div><div><b dir="ltr">${fmt(dayTotals(k).k)}</b><span>${T('eatenToday')}</span></div></div></section>` : '';
+    return `${topbar(dateNav())}${hero}
+      ${tr.steps ? stepsCard(k) : ''}
+      ${tr.watch ? balanceCard(k) : ''}
+      ${tr.workouts ? `<section class="card"><h2 class="ch">${T('addWorkout')}</h2>
         ${seg('wType', WTYPES.map(v => [v, T('wtype_' + v), WICON[v]]), ty, 'tabs5')}${addBody}</section>
-      <section class="card"><h2 class="ch">${T('dayLog')}</h2>${list.length ? `<ul class="wlog wk">${list.map(row).join('')}</ul>` : `<p class="hint">${T('noWorkouts')}</p>`}</section>
-      ${weekBalanceCard()}${weekSetsCard()}
-      <section class="card">${weekBars('x')}</section>`;
+      <section class="card"><h2 class="ch">${T('dayLog')}</h2>${list.length ? `<ul class="wlog wk">${list.map(row).join('')}</ul>` : `<p class="hint">${T('noWorkouts')}</p>`}</section>` : ''}
+      ${tr.watch ? weekBalanceCard() : ''}${tr.workouts ? weekSetsCard() : ''}
+      ${tr.workouts ? `<section class="card">${weekBars('x')}</section>` : ''}
+      ${tr.steps ? `<section class="card" id="steps-week">${weekBars('s')}</section>` : ''}
+      <p class="fine center act-more"><button type="button" class="btn link" data-act="openTrackSettings">${T('trackManage')}</button></p>`;
+  }
+  // Steps for the day: progress toward the goal, typed in from a watch or the phone's health app.
+  function stepsCard(k) {
+    const g = goals().steps, v = stepsOf(k), pct = g > 0 ? v / g : 0, inVal = UI.stepsIn && UI.stepsIn.k === k ? UI.stepsIn.v : (v ? String(v) : '');
+    return `<section class="card hero hero-st" id="steps-card"><span class="hero-l">${spr('shoe')}${T('steps')}</span>
+        <p class="hero-n"><span dir="ltr"><b id="steps-n">${fmt(v)}</b><span> / ${fmt(g)}</span></span></p>
+        ${pbar('s', pct, 16)}
+        <p class="hero-s" id="steps-left">${!v ? T('stepsNone') : pct >= 1 ? T('stepsDone') : T('stepsLeft', { n: fmt(Math.max(0, g - v)) })}</p>
+        <form class="row-form" data-submit="setSteps" novalidate><label class="field grow"><span>${T('stepsToday')}</span><input id="steps-in" inputmode="numeric" autocomplete="off" value="${esc(inVal)}" placeholder="0" data-in="stepsIn"></label>
+          <button type="submit" class="btn primary">${T('save')}</button></form>
+        <div class="btn-row"><button type="button" class="btn sm" id="steps-goal-btn" data-act="openStepsGoal">${spr('sliders')}<span>${T('stepsGoalEdit')}</span></button></div>
+        <p class="fine">${T('stepsNote')}</p></section>`;
+  }
+  function openStepsGoal() {
+    const cur = goals().steps;
+    openSheet(() => `<form data-submit="saveStepsGoal" novalidate><div class="sh-head"><h2>${T('stepsGoal')}</h2>${closeBtn()}</div>
+      <div class="chips wrap" role="group" aria-label="${T('stepsGoal')}">${[6000, 8000, 10000, 12000].map(n => `<button type="button" class="chip${n === cur ? ' on' : ''}" data-act="stepsPreset" data-v="${n}" dir="ltr">${fmt(n)}</button>`).join('')}</div>
+      <label class="field"><span>${T('stepsGoal')}</span><input id="steps-goal" inputmode="numeric" autocomplete="off" value="${cur}"></label>
+      <p class="err" id="steps-goal-err" role="alert"></p><p class="fine">${T('stepsGoalHint')}</p>
+      <div class="sh-actions"><button type="submit" class="btn primary grow">${T('save')}</button></div></form>`, { kind: 'stepsGoal', cls: 'small', onMount: l => l.querySelector('#steps-goal').focus() });
   }
   // "Deficit" or "Surplus"; today it's "so far", since the day's eating isn't over.
   const balWord = (bal, k) => T((bal >= 0 ? 'deficit' : 'surplus') + (k === todayKey() ? 'SoFar' : 'Word'));
@@ -887,6 +944,7 @@
         ${kpi(T(st.bal.total < 0 ? 'balTotalSur' : 'balTotalDef'), st.bal.n ? fmt(Math.abs(st.bal.total)) + ' kcal' : '–', st.bal.n ? T('balAvg', { n: fmt(Math.abs(st.bal.avg)), d: tn('days', st.bal.n) }) : T('watchNone'), st.bal.total < 0 ? 'sur' : 'def')}
         ${kpi(T('weight'), st.wLast != null ? fmt(st.wLast, 1) + ' kg' : '–', st.wDays.length > 1 ? esc(wChange(st.wFirst, st.wLast)) : st.wDays.length ? esc(fmtDate(st.wDays[0])) : T('noWeightShort'), 'wt')}
         ${kpi(T(d.mode === 'week' ? 'weekRating' : 'avgRating'), avgR != null ? fmt(avgR, 1) + '/10' : '–', esc(tn('ratings', rated.length)), 'r')}
+        ${track().steps || st.stepsDays ? kpi(T('avgSteps'), st.steps != null ? fmt(st.steps) : '–', st.stepsHit ? T('stepsHitDays', { days: tn('days', st.stepsHit) }) : T('goalIs', { n: fmt(g.steps) }), 's') : ''}
       </div>
       <section class="card"><h2 class="ch">${T(d.mode === 'year' ? 'calByMonth' : 'calByDay')}</h2><p class="legend-line"><i class="goal-key"></i>${T('goalLine', { n: fmt(g.k) })}<span class="sep-dot"></span>${T('loggedOf', { a: st.logged.length, b: st.past.length || days.length })}</p>${colChart('cal', seriesFor(d.mode, days, k => dayTotals(k).k), g.k, 'k', (v, ax) => fmt(v) + (ax ? '' : ' kcal'))}</section>
       <section class="card"><h2 class="ch">${T('avgMacros')}</h2><div class="mrows">${macroRows}</div></section>
@@ -894,6 +952,7 @@
         <section class="card"><h2 class="ch">${spr('drop', 'spr c-w')}${T('water')}</h2>${colChart('wat', seriesFor(d.mode, days, waterOf), g.water, 'w', (v, ax) => fmtL(v) + (ax ? '' : ' L'))}</section>
         <section class="card"><h2 class="ch">${spr('dumbbell', 'spr c-x')}${T('workout')}</h2>${colChart('brn', seriesFor(d.mode, days, burnedOf), 0, 'x', v => fmtK(v))}</section>
       </div>
+      ${track().steps || st.stepsDays ? `<section class="card" id="steps-chart"><h2 class="ch">${spr('shoe', 'spr c-s')}${T('steps')}</h2>${colChart('stp', seriesFor(d.mode, days, stepsOf), g.steps, 's', v => fmtK(v))}</section>` : ''}
       <section class="card"><h2 class="ch">${spr('scale', 'spr c-wt')}${T('weightTrend')}</h2>${wPts.length > 1 ? lineChart('lc-w', wPts, { m: 'wt', label: t('weightTrend') }) : `<p class="hint">${T('weightNeedTwo')}</p>`}</section>
       <section class="card"><h2 class="ch">${spr('star', 'spr c-r')}${T(d.mode === 'week' ? 'weekRating' : 'checkins')}</h2>${ciBlock}</section></div>`;
   }
@@ -921,6 +980,25 @@
         <label class="field"><span>${T('aiKey')}${a.provider === 'openai' ? ` <small>(${T('optional')})</small>` : ''}</span><input id="ai-key" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(a.key)}" data-in="aiSet" data-k="key"></label>
         <label class="field"><span>${T('aiModel')}</span><input id="ai-model" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(a.model)}" placeholder="${a.provider === 'anthropic' ? AI_MODEL : 'gpt-…'}" data-in="aiSet" data-k="model"></label></div>
         <p class="fine">${T('aiKeyNote')}</p>`}`;
+  }
+  // The three tracking choices, each on its own; used by the setup step and by Settings.
+  function trackForm(where) {
+    const tr = track(), row = (k, ic) => `<label class="tgl${tr[k] ? ' on' : ''}" id="tg-${k}-${where}">${spr(ic)}<span class="tgl-b"><b>${T('track_' + k)}</b><small>${T('track_' + k + 'Sub')}</small></span>
+      <input type="checkbox" class="sw" data-ch="track" data-k="${k}"${tr[k] ? ' checked' : ''}></label>`;
+    return `<div class="tgls">${row('workouts', 'dumbbell')}${row('watch', 'bolt')}${row('steps', 'shoe')}</div>
+      ${tr.steps ? `<label class="field"><span>${T('stepsGoal')}</span><span class="input-unit"><input id="goal-steps-${where}" inputmode="numeric" autocomplete="off" value="${goals().steps}" data-in="stepsGoal"><em>${T('stepsUnit')}</em></span></label>` : ''}
+      ${tr.watch || tr.steps ? `<div class="dev-note" id="dev-note-${where}"><b>${T('deviceTitle')}</b><p>${T('deviceBody')}</p><p>${T('deviceHow')}</p></div>` : ''}`;
+  }
+  // Step 2 of the first setup: what to follow. Skippable, and changeable later in Settings.
+  function viewTrackSetup() {
+    return `<main class="onboard track-setup"><div class="ob-head"><div class="brand">${wordmark('wm-hero')}${betaTag()}</div>${seg('lang', Object.keys(I18N).map(k => [k, I18N[k].label]), lang())}</div>
+      <p class="ob-step" aria-label="${T('setupStepOf', { a: 2, b: 2 })}"><span class="on"></span><span class="on"></span>${T('setupStepOf', { a: 2, b: 2 })}</p>
+      <h1 class="ob-t">${T('trackQ')}</h1><p class="lede">${T('trackBody')}</p>
+      <section class="card">${trackForm('setup')}</section>
+      <div class="ob-acts"><button type="button" class="btn primary big" id="track-save" data-act="trackDone">${T('trackContinue')}</button>
+        <button type="button" class="btn big" id="track-skip" data-act="trackSkip">${T('trackSkip')}</button>
+        <button type="button" class="btn link" id="track-back" data-act="trackBack">${T('back')}</button></div>
+      <p class="fine center">${T('trackLater')}</p></main>`;
   }
   function installBlock() {
     if (PREVIEW) return '';
@@ -957,6 +1035,7 @@
         <button type="button" class="btn" data-act="openCalc">${T('calcHelper')}</button></section>
       <section class="card"><h2 class="ch">${T('weekTitle')}</h2>${weekForm()}</section>
       <section class="card" id="ai-card"><h2 class="ch">${spr('sparkle', 'spr c-k')}${T('aiTitle')}</h2>${aiForm()}</section>
+      <section class="card" id="track-card"><h2 class="ch">${spr('shoe', 'spr c-s')}${T('trackTitle')}</h2><p class="fine">${T('trackSettingsHint')}</p>${trackForm('settings')}</section>
       <section class="card"><h2 class="ch">${T('waterTitle')}</h2>
         <label class="field"><span>${T('waterGoal')}</span><span class="input-unit"><input id="goal-water" inputmode="numeric" autocomplete="off" value="${fmtIn(g.water)}" data-in="goal" data-k="water"><em>ml</em></span></label></section>
       <section class="card"><h2 class="ch">${T('library')}</h2><div class="btn-row">
@@ -1952,10 +2031,15 @@ ${text}`;
   // one the app reads, so it opens at once and works offline. A device remembers whose data it holds, so
   // another person signing in on it never sees (or receives) the previous person's data.
   const ACCT_KEY = 'qoot:acct', OWNER_KEY = 'qoot:owner';
-  const ACC = { user: null, cfg: { google: null, reset: false }, mode: 'login', busy: false, offline: false, reset: null, gis: null };
+  // On a static host (GitHub Pages, any plain file server) there is no /api: the app then runs as before accounts
+  // existed, with data in this browser only. Remembered, so the sign-in screen doesn't flash on every visit.
+  const NOSERVER_KEY = 'qoot:noserver';
+  const ACC = { user: null, cfg: { google: null, reset: false }, mode: 'login', busy: false, offline: false, reset: null, gis: null, noServer: false };
+  try { ACC.noServer = localStorage.getItem(NOSERVER_KEY) === '1'; } catch (e) { ACC.noServer = false; }
+  if (ACC.noServer) CL.state = 'none';
   try { ACC.user = JSON.parse(localStorage.getItem(ACCT_KEY) || 'null'); } catch (e) { ACC.user = null; }
   { const m = location.search.match(/[?&]reset=([\w-]{20,})/); if (m) { ACC.reset = m[1]; ACC.mode = 'reset'; } }
-  const needAuth = () => SERVER && ((!ACC.user && !S.demo) || ACC.mode === 'reset'); // demo data opens the app without an account (and is never synced)
+  const needAuth = () => SERVER && !ACC.noServer && ((!ACC.user && !S.demo) || ACC.mode === 'reset'); // demo data opens the app without an account (and is never synced)
   async function apiCall(method, p, body) {
     const ctl = window.AbortController ? new AbortController() : null, tm = setTimeout(() => ctl && ctl.abort(), 15000);
     let r;
@@ -1979,13 +2063,27 @@ ${text}`;
     try { localStorage.setItem(ACCT_KEY, JSON.stringify(ACC.user)); } catch (e) { /* ignore */ }
   }
   async function serverStart() {
-    apiCall('GET', '/api/config').then(c => { ACC.cfg = Object.assign(ACC.cfg, c); if (needAuth() && !sheets.length) render(); }).catch(() => { /* offline */ });
-    try { setUser((await apiCall('GET', '/api/me')).user); }
+    // Sign-in options (Google, password reset) are asked for only once the server is known to have accounts.
+    const loadConfig = () => apiCall('GET', '/api/config').then(c => { ACC.cfg = Object.assign(ACC.cfg, c); if (needAuth() && !sheets.length) render(); }).catch(() => { /* offline */ });
+    try { setUser((await apiCall('GET', '/api/me')).user); serverFound(); loadConfig(); }
     catch (e) {
+      if (e.code !== 'offline' && [404, 405, 501].includes(e.status)) { noServer(); return; } // a static host: no accounts here
+      if (e.status) { serverFound(); loadConfig(); }
       if (e.code === 'signedOut') { sessionEnded(); return; }
       if (!ACC.user) { ACC.offline = true; if (!sheets.length) render(); return; } // no account known here yet
     }
     if (ACC.mode !== 'reset') serverSync(); // offline with a known account: keep working, sync when back
+  }
+  function noServer() {
+    const was = ACC.noServer;
+    ACC.noServer = true; ACC.offline = false; CL.state = 'none'; CL.why = '';
+    try { localStorage.setItem(NOSERVER_KEY, '1'); } catch (e) { /* ignore */ }
+    if (!was && !sheets.length) render();
+  }
+  function serverFound() {
+    if (!ACC.noServer) return;
+    ACC.noServer = false; CL.state = 'wait';
+    try { localStorage.removeItem(NOSERVER_KEY); } catch (e) { /* ignore */ }
   }
   function serverSync() {
     const uid = ACC.user.id;
@@ -2182,6 +2280,7 @@ ${text}`;
     Object.assign(S.settings, { lang: lng, weekStart: 5, restDays: [4] }); // the week runs Friday to Thursday, Thursday is rest
     Object.assign(S.goals, { p: 180, f: 76, c: 200, water: 3000 });
     S.onboarded = true; S.demo = true;
+    Object.assign(S.settings, { track: { workouts: true, watch: true, steps: true }, trackAsked: true });
     const tr = (ar, en) => (lng === 'en' ? en : ar);
     const F = (name, amt, unit, k, p, f, c) => { const x = { id: 'f_' + uid(), name, amt, unit, k, p, f, c }; S.foods.push(x); return x; };
     const oats = F(tr('شوفان', 'Oats'), 100, 'g', 379, 13.2, 6.5, 67.7);
@@ -2272,6 +2371,7 @@ ${text}`;
       // a quiet day sometimes burns less than was eaten, so a few days come out as a surplus.
       if (wrnd() > 0.12) d.burn = Math.round(2250 + (d.workouts || []).reduce((a, w) => a + (w.kcal || 0), 0) + wrnd() * 650 - 400);
       if (rnd() > 0.35) d.weight = round(85.4 - (40 - i) * 0.055 + (rnd() - 0.5) * 0.5, 1); // a slow, wobbly cut
+      if (wrnd() > 0.1) d.steps = Math.round(5200 + wrnd() * 4300 + (d.workouts || []).reduce((a, w) => a + (w.type === 'walk' ? (w.mins || 0) * 110 : 0), 0));
     }
     // Today
     logMeal(tk, shake, 'breakfast', '08:29');
@@ -2281,6 +2381,7 @@ ${text}`;
     [['08:40', 500], ['11:15', 250], ['13:20', 330], ['16:00', 500]].forEach(([h, ml]) => today.water.push({ id: uid(), t: tsFor(tk, h), ml }));
     today.workouts = rotOf[tk] ? [gymDemo(tk, rotOf[tk], '18:10', 50, 410)] : [{ id: uid(), type: 'walk', mins: 35, kcal: 160, t: tsFor(tk, '18:10') }];
     today.burn = 3150;
+    today.steps = 7240;
     today.weight = 83.2;
     const notes = [tr('أسبوع ممتاز، التزمت بالبروتين كل يوم.', 'Great week, hit protein every day.'), tr('النوم كان قليل يومين، والطاقة نزلت.', 'Two short nights, energy dipped.'), tr('عزيمة يوم السبت رفعت السعرات، غير كذا تمام.', 'A Saturday dinner out pushed calories up; otherwise solid.'), tr('تمرين قوي ورجعت للروتين بعد الإجازة.', 'Strong training, back to routine after the holiday.'), tr('ماشي تمام، أبي أزيد الكارديو.', 'Going fine, want more cardio.')];
     let ws = weekStart(addDays(tk, -7));
@@ -2506,7 +2607,18 @@ ${text}`;
     try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
     save(); cloudWipe(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render();
   };
-  A.finishOnboard = () => { S.onboarded = true; save(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); };
+  const endOnboard = () => { S.onboarded = true; UI.obStep = 1; save(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); };
+  A.finishOnboard = () => {
+    if (S.settings.trackAsked) { endOnboard(); return; }
+    UI.trackBefore = clone(S.settings.track); UI.obStep = 2; render(); window.scrollTo(0, 0);
+  };
+  A.trackDone = () => { S.settings.trackAsked = true; endOnboard(); };
+  // Skipping keeps things as they were before this step: the choices made on it are dropped.
+  A.trackSkip = () => { if (UI.trackBefore) S.settings.track = UI.trackBefore; S.settings.trackAsked = true; endOnboard(); };
+  A.trackBack = () => { UI.obStep = 1; render(); window.scrollTo(0, 0); };
+  A.openTrackSettings = () => { UI.tab = 'settings'; render(); const c = document.getElementById('track-card'); if (c) c.scrollIntoView({ block: 'start' }); };
+  A.openStepsGoal = () => openStepsGoal();
+  A.stepsPreset = el => { const i = document.getElementById('steps-goal'); if (i) i.value = el.dataset.v; chipOn(el); };
   A.demo = () => { seedDemo(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); };
   A.endDemo = async () => {
     if (!(await confirmBox({ title: t('demoStartQ'), body: t('demoStartBody'), ok: t('demoClear') }))) return;
@@ -2595,6 +2707,8 @@ ${text}`;
   I.wkKcal = el => { UI.wkKcal = el.value; };
   I.wkName = el => { UI.wkName = el.value; };
   I.burnIn = el => { UI.burnIn = { k: UI.date, v: el.value }; };
+  I.stepsIn = el => { UI.stepsIn = { k: UI.date, v: el.value }; };
+  I.stepsGoal = el => { const v = num(el.value); if (v >= 500 && v <= 100000) { S.goals.steps = Math.round(v); save(); } };
   I.gymSet = el => {
     const w = gymCur(), e = w && w.ex.find(x => x.id === el.dataset.ex), s = e && e.sets[+el.dataset.i]; if (!s) return;
     const v = num(el.value);
@@ -2607,6 +2721,13 @@ ${text}`;
   I.prof = el => { const v = num(el.value); if (isFinite(v) && v > 0) { S.profile[el.dataset.k] = v; save(); updateCalc(); } };
 
   C.dateInput = el => { if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) { UI.date = el.value; render(); } };
+  // Turning a choice off only hides it: logged workouts, watch totals and steps stay as they are.
+  C.track = el => {
+    const k = el.dataset.k; if (!(k in track())) return;
+    S.settings.track[k] = el.checked; save();
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+    const again = document.querySelector(`[data-ch=track][data-k=${k}]`); if (again) again.focus({ preventScroll: true });
+  };
   C.autoKcal = el => {
     S.settings.autoKcal = el.checked;
     if (!el.checked) S.goals.k = goals().k || S.goals.k;
@@ -2639,6 +2760,21 @@ ${text}`;
     d.burn = v > 0 ? Math.round(v) : null; UI.burnIn = null;
     save(); render();
     toast(t(!d.burn ? 'burnCleared' : d.burn < 1000 ? 'burnLow' : 'burnSaved'));
+  };
+  // The day's steps are one number, replaced each time (a watch's count grows through the day). Empty clears it.
+  F.setSteps = () => {
+    const k = UI.date, had = stepsOf(k), raw = UI.stepsIn && UI.stepsIn.k === k ? UI.stepsIn.v : String(had || ''), v = num(raw);
+    if (!(v > 0) && !had) { const el = document.getElementById('steps-in'); if (el) el.focus(); return; }
+    if (v > 100000) { toast(t('stepsTooBig')); return; }
+    const d = dayGet(k, true);
+    d.steps = v > 0 ? Math.round(v) : null; UI.stepsIn = null;
+    save(); render();
+    toast(t(d.steps ? 'stepsSaved' : 'stepsCleared'));
+  };
+  F.saveStepsGoal = form => {
+    const el = document.getElementById('steps-goal'), v = num(el ? el.value : ''), err = document.getElementById('steps-goal-err');
+    if (!(v >= 500 && v <= 100000)) { if (err) err.textContent = t('stepsGoalBad'); if (el) el.focus(); return; }
+    S.goals.steps = Math.round(v); save(); closeSheet(); render(); toast(t('stepsGoalSaved'));
   };
   F.addWorkout = form => {
     const kcal = num(UI.wkKcal);
