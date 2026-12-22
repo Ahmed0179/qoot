@@ -12,6 +12,7 @@ recovery after a wiped browser), backups for people without it, unreadable data 
 the weekly/monthly/yearly dashboard, the weekly rating,
 printing, backup and restore, English/LTR, small screens and the single-file preview.
 """
+from datetime import datetime
 import json, os, re, struct, subprocess, sys, time, zlib, pathlib
 from playwright.sync_api import sync_playwright
 
@@ -525,6 +526,71 @@ try:
         ok('monthly weight chart drawn', dp.locator('#lc-w rect.ld').count() > 5)
         dp.screenshot(path=str(SHOTS / '11-desktop-month.png'), full_page=True)
         dctx.close()
+
+        # ---------- End of day ----------
+        ectx = b.new_context(**mob)
+        ep = ectx.new_page(); watch(ep, 'eod')
+        ep.goto(f'http://localhost:{PORT}/'); ep.click('#ob-demo'); ep.wait_for_selector('#eod-btn')
+        ok('demo meals are all built from foods', ep.evaluate("Qoot.state.meals.every(m => m.mode === 'items' && m.items.length > 0)"))
+        ok('demo foods: calories match their macros', ep.evaluate("Qoot.state.foods.every(f => Math.abs(4 * f.p + 4 * f.c + 9 * f.f - f.k) <= Math.max(12, f.k * 0.1))"))
+        ok('demo banner says it is sample data, not a plan', 'ليست خطة غذائية' in ep.inner_text('.demo-bar:not(.install-bar):not(.backup-bar)'))
+        ek = ep.evaluate('Object.keys(Qoot.state.days).sort().pop()')
+        w0 = ep.evaluate(f"Qoot.state.days['{ek}'].workouts.length")
+        ep.click('#eod-btn'); ep.wait_for_selector(top('#eod-s-sum'))
+        ok('end of day: four steps with a progress indicator', ep.locator(top('#eod-prog span')).count() == 4 and 'الخطوة 1 من 4' in ep.inner_text(top('#eod-prog')))
+        ok('end of day: summary lists what was logged', ep.locator(top('.eod-sum li')).count() == 5 and ep.locator(top('#eod-row-food.ok')).count() == 1)
+        ok('end of day: back is disabled on the first step', ep.is_disabled(top('#eod-prev')))
+        ep.screenshot(path=str(SHOTS / '13-eod-summary.png'))
+        ep.click(top('#eod-next')); ep.wait_for_selector(top('#eod-steps'))
+        ep.fill(top('#eod-steps'), '250000'); ep.click(top('#eod-next'))
+        ok('end of day: impossible steps are caught', 'كبير' in ep.inner_text(top('#eod-err')) and ep.locator(top('#eod-steps')).count() == 1)
+        ep.fill(top('#eod-steps'), '٩١٠٠'); ep.click(top('#eod-next')); ep.wait_for_selector(top('#eod-s-act'))
+        ep.click(top('#eod-addw'))
+        ok('end of day: an activity needs its calories', ep.inner_text(top('#eod-err')) != '')
+        ep.click(top('[data-act=eodType][data-v=swim]')); ep.fill(top('#eod-mins'), '30'); ep.fill(top('#eod-kcal'), '250'); ep.click(top('#eod-addw'))
+        ep.locator(top('#eod-ws li'), has_text='سباحة').locator('[data-act=eodEditW]').click(); ep.fill(top('#eod-kcal'), '260'); ep.click(top('#eod-addw'))
+        ok('end of day: activity edited in place, nothing saved yet', ep.locator(top('#eod-ws li')).count() == w0 + 1 and '260' in ep.inner_text(top('#eod-ws')) and ep.evaluate(f"Qoot.state.days['{ek}'].workouts.length") == w0)
+        ep.screenshot(path=str(SHOTS / '14-eod-activity.png'))
+        ep.click(top('#eod-next')); ep.wait_for_selector(top('#eod-burn')); ep.fill(top('#eod-burn'), '2900')
+        eaten = ep.evaluate(f"Math.round(Qoot.state.days['{ek}'].log.reduce((a, e) => a + e.per.k * e.qty, 0))")
+        shown = int(''.join(ch for ch in ep.inner_text(top('#eod-bal-n')) if ch.isdigit()))
+        ok('end of day: deficit is the watch total minus food, workouts not added again', shown == 2900 - eaten, (shown, eaten))
+        ok('end of day: says workouts are inside the total', ep.locator(top('#eod-incl')).count() == 1)
+        ep.screenshot(path=str(SHOTS / '15-eod-burn.png'))
+        ep.click(top('#eod-save')); ep.wait_for_selector('.layer', state='detached')
+        d = ep.evaluate(f"Qoot.state.days['{ek}']")
+        ok('end of day: saved steps, burn and one new activity on the right day', d['steps'] == 9100 and d['burn'] == 2900 and len(d['workouts']) == w0 + 1 and d['eod'] > 0, d)
+        for _ in range(2):
+            ep.click('#eod-btn'); ep.wait_for_selector(top('#eod-s-sum'))
+            for _ in range(3): ep.click(top('#eod-next'))
+            ep.click(top('#eod-save')); ep.wait_for_selector('.layer', state='detached')
+        ok('end of day: saving again twice adds nothing', len(ep.evaluate(f"Qoot.state.days['{ek}'].workouts")) == w0 + 1)
+        ep.click('#eod-btn'); ep.wait_for_selector(top('#eod-s-sum')); ep.click(top('#eod-next')); ep.click(top('#eod-next'))
+        ep.locator(top('#eod-ws li'), has_text='سباحة').locator('[data-act=eodDelW]').click(); ep.click(top('#eod-skip')); ep.click(top('#eod-skip'))
+        ok('end of day: skip keeps the step as it was', ep.evaluate(f"Qoot.state.days['{ek}'].workouts.some(w => w.type === 'swim') && Qoot.state.days['{ek}'].burn === 2900"))
+        ok('end of day: home shows the day is reviewed', 'done' in ep.get_attribute('#eod-btn', 'class'))
+        ep.click('#tab-settings'); ep.wait_for_selector('#track-card')
+        ok('reminder is off until turned on', ep.locator('#remind-time-settings').count() == 0)
+        ep.check('#track-card [data-ch=remind]'); ep.wait_for_selector('#remind-time-settings')
+        ep.fill('#remind-time-settings', '06:00'); ep.dispatch_event('#remind-time-settings', 'change')
+        ok('reminder time saved', ep.evaluate('Qoot.state.settings.remind') == {'on': True, 'time': '06:00'})
+        ep.locator('#track-card').screenshot(path=str(SHOTS / '16-eod-settings.png'))
+        ectx.close()
+
+        # A real (non-demo) day past the reminder time, at 1:30 am: the review is for the day before.
+        nctx = b.new_context(**mob)
+        np_ = nctx.new_page(); watch(np_, 'eod-night')
+        np_.clock.install(time=datetime(2026, 3, 10, 1, 30))
+        np_.goto(f'http://localhost:{PORT}/'); np_.wait_for_selector('.onboard')
+        finish_setup(np_)
+        np_.click('#eod-btn'); np_.wait_for_selector(top('#eod-s-sum'))
+        ok('after midnight the review covers the day before', '9' in np_.inner_text(top('#eod-date')) and 'مارس' in np_.inner_text(top('#eod-date')))
+        ok('only the steps you follow are shown (workouts on by default)', np_.locator(top('#eod-prog span')).count() == 2)
+        np_.click(top('#eod-next')); np_.wait_for_selector(top('#eod-s-act'))
+        ok('no activity yet: a hint to add one or skip', np_.locator(top('#eod-noact')).count() == 1)
+        np_.click(top('#eod-save')); np_.wait_for_selector('.layer', state='detached')
+        ok('the reviewed mark goes on the day before', np_.evaluate("!!(Qoot.state.days['2026-03-09'] || {}).eod && !(Qoot.state.days['2026-03-10'] || {}).eod"))
+        nctx.close()
 
         # ---------- Stored data is tidied on load ----------
         mctx = b.new_context(**mob)

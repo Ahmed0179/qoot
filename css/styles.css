@@ -615,3 +615,35 @@ input.sw:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--pink);
 .ob-step span:last-of-type { margin-inline-end: 6px; }
 .track-setup .ob-acts .btn.link { justify-self: center; }
 .act-more { margin-top: 4px; }
+/* ---------- end of day ---------- */
+.eod-btn { display: flex; align-items: center; gap: 12px; width: 100%; margin: 12px 0 4px; padding: 14px 16px; border: 0; background: var(--card); color: var(--ink); clip-path: var(--n2); text-align: start; min-height: 64px; }
+.eod-btn > .spr { flex: none; width: 20px; height: 20px; color: var(--moon); }
+.eod-b { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.eod-b b { font: 700 22px/1.1 var(--pixel); }
+.eod-b small { color: var(--ink2); font-size: 13px; line-height: 1.5; }
+.eod-btn .eod-chev { flex: none; width: 14px; height: 14px; color: var(--ink3); }
+.eod-btn.due { background: var(--card2); box-shadow: inset 0 0 0 2px var(--moon); }
+.eod-btn.due small { color: var(--moon); }
+.eod-btn.done > .spr { color: var(--mint); }
+.eod-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--pink); }
+.eod-date { margin: -4px 0 4px; color: var(--ink2); font-size: 14px; }
+.eod-prog { flex-wrap: wrap; margin-bottom: 12px; }
+.eod-prog span.on { background: var(--moon); }
+.eod-count { margin: 4px 0 8px; font: 600 18px/1.2 var(--pixel); color: var(--moon); }
+.eod-sum { margin: 0; padding: 0; list-style: none; }
+.eod-sum li { display: flex; align-items: center; gap: 12px; padding: 10px 0; background: linear-gradient(90deg, var(--line) 50%, transparent 0) top / 8px 2px repeat-x; }
+.eod-sum li:first-child { background: none; }
+.eod-sum li > .spr { flex: none; width: 18px; height: 18px; color: var(--ink2); }
+.eod-sum li.ok > .spr:not(.plate-spr) { color: var(--mint); }
+.eod-l { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.eod-l b { font-weight: 600; }
+.eod-l small { color: var(--ink2); font-size: 13.5px; }
+.eod-l small b { font: 600 17px/1 var(--pixel); color: var(--ink); }
+.eod-sum em { flex: none; padding: 3px 8px; font: 600 14px/1.2 var(--pixel); font-style: normal; clip-path: var(--n0); background: var(--card2); color: var(--ink2); }
+.eod-sum li.ok em { background: rgba(143, 209, 174, .16); color: var(--mint); }
+.eod-h { margin: 18px 0 8px; font: 600 19px/1.2 var(--pixel); }
+.eod-ws li.on { box-shadow: inset 3px 0 0 var(--moon); padding-inline-start: 8px; }
+[dir=rtl] .eod-ws li.on { box-shadow: inset -3px 0 0 var(--moon); }
+.eod-acts { position: sticky; bottom: 0; flex-wrap: wrap; padding: 12px 0 4px; background: var(--sheet); }
+.eod-acts .btn { min-height: 48px; }
+.eod-body .pbar { margin-top: 10px; }

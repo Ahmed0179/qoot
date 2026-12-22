@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Config ================= */
-  const VERSION = '2.6.0';
+  const VERSION = '2.7.0';
   // Set to your repository URL (e.g. 'https://github.com/you/qoot') to show a link in Settings.
   const REPO_URL = 'https://github.com/Ahmed0179/qoot';
   const STORE_KEY = 'qoot:v1';
@@ -101,6 +101,8 @@
     return s;
   }
   const T = (k, v) => esc(t(k, v));
+  // Like T, but the values are markup already (numbers wrapped for direction), so only the text is escaped.
+  const TH = (k, v) => esc(t(k)).replace(/\{(\w+)\}/g, (_, x) => (v[x] == null ? '' : v[x]));
   const hitLine = n => (n ? T('daysHit', { days: tn('days', n) }) : T('daysHitNone'));
   const DTF = {};
   const dtf = o => { const key = loc() + JSON.stringify(o); return DTF[key] || (DTF[key] = new Intl.DateTimeFormat(loc(), o)); };
@@ -142,7 +144,9 @@
       v: 2, onboarded: false, demo: false,
       settings: { lang: 'ar', name: '', weekStart: 0, restDays: [], autoKcal: true, ai: { provider: 'none', key: '', model: '', base: '' },
         // What the person chose to follow (each one optional), and whether they've seen the setup step that asks.
-        track: { workouts: true, watch: false, steps: false }, trackAsked: false },
+        track: { workouts: true, watch: false, steps: false }, trackAsked: false,
+        // An optional end-of-day reminder at a time the person picks (off until they turn it on).
+        remind: { on: false, time: '21:30' } },
       goals: { k: 2110, p: 150, f: 70, c: 220, water: 3000, steps: 8000 },
       profile: { sex: 'male', age: 30, height: 170, weight: 75, activity: 1.55, goal: 'maintain', rate: 0.5 },
       foods: [], meals: [], days: {}, weeks: {},
@@ -155,6 +159,8 @@
     const hadTrack = !!(d.settings && d.settings.track && typeof d.settings.track === 'object');
     o.settings.track = Object.assign(defaultState().settings.track, hadTrack ? d.settings.track : {});
     for (const k of Object.keys(o.settings.track)) o.settings.track[k] = !!o.settings.track[k];
+    const rm = (d.settings && d.settings.remind) || {};
+    o.settings.remind = { on: !!rm.on, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(rm.time) ? rm.time : '21:30' };
     o.goals = Object.assign(defaultState().goals, d.goals || {});
     o.profile = Object.assign(defaultState().profile, d.profile || {});
     if (!Array.isArray(o.settings.restDays)) o.settings.restDays = [];
@@ -172,6 +178,7 @@
         burn: +x.burn > 0 ? Math.round(+x.burn) : null, // the day's total burn from the watch
         // The day's steps, typed in from a watch or phone. (Version 1's steps were turned into a workout above.)
         steps: Array.isArray(x.workouts) && +x.steps > 0 ? Math.min(200000, Math.round(+x.steps)) : null,
+        eod: +x.eod > 0 ? +x.eod : null, // when the day was last reviewed in "End of day"
       };
     }
     // Data from before the tracking preferences: someone already set up has seen enough setup, and anyone
@@ -318,6 +325,7 @@
     return id;
   }
   async function gcPhotos() {
+    if (S.demo) return; // during the tour, photos may belong to data set aside
     const used = new Set();
     S.meals.forEach(m => m.photo && used.add(m.photo));
     Object.values(S.days).forEach(d => d.log.forEach(e => e.photo && used.add(e.photo)));
@@ -641,7 +649,7 @@
   function viewHome() {
     const k = UI.date, tot = dayTotals(k), g = goals(), burned = burnedOf(k);
     const demo = S.demo ? `<div class="demo-bar"><span>${T('demoBanner')}</span><button type="button" class="btn sm" data-act="endDemo">${T('demoStart')}</button></div>` : '';
-    return `${topbar(dateChip())}${installBar()}${demo}${backupBar()}${weekStrip()}${heroCard(tot, g, burned, k)}${tiles(k, g, burned)}${mealsSection(k)}
+    return `${topbar(dateChip())}${installBar()}${demo}${backupBar()}${weekStrip()}${heroCard(tot, g, burned, k)}${tiles(k, g, burned)}${eodButton(k)}${mealsSection(k)}
       ${dayGet(k).log.length ? `<button type="button" class="fab" id="fab" data-act="openAdd" aria-label="${T('addMeal')}">${spr('plus')}</button>` : ''}`;
   }
   function weekStrip() {
@@ -985,7 +993,12 @@
   function trackForm(where) {
     const tr = track(), row = (k, ic) => `<label class="tgl${tr[k] ? ' on' : ''}" id="tg-${k}-${where}">${spr(ic)}<span class="tgl-b"><b>${T('track_' + k)}</b><small>${T('track_' + k + 'Sub')}</small></span>
       <input type="checkbox" class="sw" data-ch="track" data-k="${k}"${tr[k] ? ' checked' : ''}></label>`;
-    return `<div class="tgls">${row('workouts', 'dumbbell')}${row('watch', 'bolt')}${row('steps', 'shoe')}</div>
+    const rm = S.settings.remind;
+    const remind = `<label class="tgl${rm.on ? ' on' : ''}" id="tg-remind-${where}">${spr('zz')}<span class="tgl-b"><b>${T('track_remind')}</b><small>${T('track_remindSub')}</small></span>
+      <input type="checkbox" class="sw" data-ch="remind"${rm.on ? ' checked' : ''}></label>`;
+    return `<div class="tgls">${row('workouts', 'dumbbell')}${row('watch', 'bolt')}${row('steps', 'shoe')}${remind}</div>
+      ${rm.on ? `<label class="field"><span>${T('remindTime')}</span><input type="time" id="remind-time-${where}" dir="ltr" value="${esc(rm.time)}" data-ch="remindTime"></label>
+        <p class="fine" id="remind-note-${where}">${T('remindNote')}${remindPerm() ? ' ' + T(remindPerm()) : ''}</p>` : ''}
       ${tr.steps ? `<label class="field"><span>${T('stepsGoal')}</span><span class="input-unit"><input id="goal-steps-${where}" inputmode="numeric" autocomplete="off" value="${goals().steps}" data-in="stepsGoal"><em>${T('stepsUnit')}</em></span></label>` : ''}
       ${tr.watch || tr.steps ? `<div class="dev-note" id="dev-note-${where}"><b>${T('deviceTitle')}</b><p>${T('deviceBody')}</p><p>${T('deviceHow')}</p></div>` : ''}`;
   }
@@ -999,6 +1012,148 @@
         <button type="button" class="btn big" id="track-skip" data-act="trackSkip">${T('trackSkip')}</button>
         <button type="button" class="btn link" id="track-back" data-act="trackBack">${T('back')}</button></div>
       <p class="fine center">${T('trackLater')}</p></main>`;
+  }
+  /* ================= End of the day ================= */
+  // A short walk through the day: what was logged, then steps, activity and the watch's total. Nothing is
+  // written until "Save the day", and saving sets values (and adds a new activity once, by its id), so
+  // opening it again never logs anything twice. Past midnight and before 4 am it reviews the day before.
+  const eodDayKey = k => (k === todayKey() && new Date().getHours() < 4 ? addDays(k, -1) : k);
+  const eodList = () => { const tr = track(); return ['sum', tr.steps && 'steps', tr.workouts && 'act', tr.watch && 'burn'].filter(Boolean); };
+  const remindAt = k => { const [h, m] = S.settings.remind.time.split(':').map(Number), d = parseKey(k); d.setHours(h, m, 0, 0); return d.getTime(); };
+  // Why a reminder can only show inside the app on this browser, if it can't notify.
+  const remindPerm = () => (!('Notification' in window) ? 'remindNoSupport' : Notification.permission === 'denied' ? 'remindDenied' : '');
+  function eodButton(k) {
+    if (k > todayKey()) return '';
+    const ek = eodDayKey(k), d = S.days[ek], done = d && d.eod;
+    const due = !done && S.settings.remind.on && ek === todayKey() && Date.now() >= remindAt(ek);
+    return `<button type="button" class="eod-btn${done ? ' done' : ''}${due ? ' due' : ''}" id="eod-btn" data-act="openEod">${spr(done ? 'check' : 'list')}
+      <span class="eod-b"><b>${T('eodTitle')}</b><small>${done ? T('eodDoneAt', { time: fmtTime(done) }) : due ? T('eodDue') : T('eodSub')}</small></span>${spr('chevEnd', 'spr eod-chev')}</button>`;
+  }
+  function openEod(k) {
+    k = eodDayKey(k || UI.date);
+    const st = stepsOf(k), b = burnOf(k), ws = workoutsOf(k).map(w => Object.assign({}, w));
+    UI.eod = { k, i: 0, list: eodList(), steps0: st ? String(st) : '', steps: st ? String(st) : '', burn0: b ? String(b) : '', burn: b ? String(b) : '',
+      ws0: ws.map(w => Object.assign({}, w)), ws, del: [], ty: lastWorkoutType() || 'walk', mins: '', kcal: '', name: '', edit: null, err: '', saved: false };
+    openSheet(renderEod, { kind: 'eod', cls: 'tall', onClose: () => { UI.eod = null; } });
+  }
+  function renderEod() {
+    const e = UI.eod; if (!e) return '';
+    const id = e.list[e.i], n = e.list.length, last = e.i === n - 1, of = T('setupStepOf', { a: e.i + 1, b: n });
+    const body = { sum: eodSum, steps: eodStepsStep, act: eodAct, burn: eodBurn }[id](e);
+    return `<div class="sh-head"><h2>${T('eodTitle')}</h2>${closeBtn()}</div>
+      <p class="eod-date" id="eod-date">${esc(fmtDate(e.k, true))}</p>
+      <p class="ob-step eod-prog" id="eod-prog" aria-label="${of}">${e.list.map((_, j) => `<span class="${j <= e.i ? 'on' : ''}"></span>`).join('')}${of}${esc(t('sep'))}${T('eodStep_' + id)}</p>
+      <div class="eod-body" id="eod-s-${id}">${body}</div>
+      <p class="err" id="eod-err" role="alert">${esc(e.err)}</p>
+      <div class="sh-actions eod-acts">
+        <button type="button" class="btn" id="eod-prev" data-act="eodPrev"${e.i ? '' : ' disabled'}>${T('eodPrev')}</button>
+        ${id !== 'sum' ? `<button type="button" class="btn" id="eod-skip" data-act="eodSkip">${T('eodSkip')}</button>` : ''}
+        ${last ? `<button type="button" class="btn primary grow" id="eod-save" data-act="eodSave">${T('eodSave')}</button>`
+    : `<button type="button" class="btn primary grow" id="eod-next" data-act="eodNext">${T('eodNext')}</button>`}</div>`;
+  }
+  function eodSum(e) {
+    const k = e.k, g = goals(), tot = dayTotals(k), meals = dayGet(k).log.length, w = waterOf(k), tr = track();
+    const st = num(e.steps), b = num(e.burn), wk = e.ws.reduce((a, x) => a + (x.kcal || 0), 0);
+    const rows = [
+      ['food', 'plate', meals ? `<b dir="ltr">${fmt(tot.k)}</b> ${TH('eodOfGoal', { n: `<span dir="ltr">${fmt(g.k)} kcal</span>` })}` : T('eodNoFood'), meals > 0],
+      ['water', 'drop', `<b dir="ltr">${fmtL1(w)}</b> ${TH('eodOfGoal', { n: `<span dir="ltr">${fmtL1(g.water)} L</span>` })}`, g.water > 0 && w >= g.water],
+      tr.workouts && ['act', 'dumbbell', e.ws.length ? `${esc(tn('sessions', e.ws.length))}${wk ? `${esc(t('sep'))}<b dir="ltr">${fmt(wk)} kcal</b>` : ''}` : isRest(k) ? T('restDay') : T('eodNotYet'), e.ws.length > 0 || isRest(k)],
+      tr.steps && ['steps', 'shoe', st > 0 ? `<b dir="ltr">${fmt(st)}</b> ${TH('eodOfGoal', { n: `<span dir="ltr">${fmt(g.steps)}</span>` })}` : T('eodNotYet'), st > 0],
+      tr.watch && ['burn', 'bolt', b > 0 ? `<b dir="ltr">${fmt(b)} kcal</b>` : T('eodNotYet'), b > 0],
+    ].filter(Boolean);
+    const done = rows.filter(r => r[3]).length;
+    return `<p class="eod-count" id="eod-count">${T('eodCount', { a: done, b: rows.length })}</p>
+      <ul class="eod-sum">${rows.map(([id, ic, val, ok]) => `<li class="${ok ? 'ok' : 'miss'}" id="eod-row-${id}">${id === 'food' ? spr(ic, 'spr', PLATE_PAL) : spr(ic)}<span class="eod-l"><b>${T('eodRow_' + id)}</b><small>${val}</small></span><em>${T(ok ? 'eodDone' : 'eodMissing')}</em></li>`).join('')}</ul>
+      ${!tr.steps || !tr.workouts || !tr.watch ? `<p class="fine">${T('eodMoreInSettings')}</p>` : ''}`;
+  }
+  const eodStepsProg = e => { const g = goals().steps, v = num(e.steps) || 0; return `${pbar('s', g ? v / g : 0, 12)}<p class="hint">${TH('eodStepsGoal', { n: `<span dir="ltr">${fmt(g)}</span>` })}</p>`; };
+  function eodStepsStep(e) {
+    return `<label class="field"><span>${T('stepsToday')}</span><span class="input-unit"><input id="eod-steps" inputmode="numeric" autocomplete="off" value="${esc(e.steps)}" placeholder="0" data-in="eodIn" data-k="steps"><em>${T('stepsUnit')}</em></span></label>
+      <div id="eod-steps-p">${eodStepsProg(e)}</div><p class="fine">${T('eodStepsSrc')}</p>`;
+  }
+  function eodAct(e) {
+    const label = w => (w.type === 'gym' ? gymTitle(w) : w.type === 'other' && w.name ? w.name : t('wtype_' + w.type));
+    const ed = e.edit ? e.ws.find(w => w.id === e.edit) : null, gymEdit = ed && ed.type === 'gym';
+    const rows = e.ws.map(w => `<li${w.id === e.edit ? ' class="on"' : ''}>${spr(WICON[w.type])}<b dir="ltr">${fmt(w.kcal || 0)} kcal</b><span class="muted">${esc(label(w))}${w.mins ? `${esc(t('sep'))}${esc(qtyUnit(w.mins, 'min'))}` : ''}</span>
+      <button type="button" class="icon-btn sm" data-act="eodEditW" data-id="${esc(w.id)}" aria-label="${T('eodEditAct')}">${spr('pencil')}</button><button type="button" class="icon-btn sm" data-act="eodDelW" data-id="${esc(w.id)}" aria-label="${T('delete')}">${spr('x')}</button></li>`).join('');
+    return `${e.ws.length ? `<ul class="wlog wk eod-ws" id="eod-ws">${rows}</ul>` : `<p class="hint" id="eod-noact">${T('eodNoAct')}</p>`}
+      <h3 class="eod-h">${T(ed ? 'eodEditAct' : 'eodAddAct')}</h3>
+      ${gymEdit ? '' : seg('eodType', WTYPES.map(v => [v, T('wtype_' + v), WICON[v]]), e.ty, 'tabs5')}
+      <form class="row-form wrap" data-submit="eodAddW" novalidate>
+        <label class="field grow"><span>${T('minutes')}</span><input id="eod-mins" inputmode="numeric" autocomplete="off" value="${esc(e.mins)}" placeholder="${T('optional')}" data-in="eodIn" data-k="mins"></label>
+        <label class="field grow"><span>${T('kcalBurnedLabel')}</span><input id="eod-kcal" inputmode="numeric" autocomplete="off" value="${esc(e.kcal)}" placeholder="0" data-in="eodIn" data-k="kcal"></label>
+        ${e.ty === 'other' && !gymEdit ? `<label class="field grow"><span>${T('workoutName')}</span><input id="eod-name" maxlength="40" autocomplete="off" value="${esc(e.name)}" placeholder="${T('optional')}" data-in="eodIn" data-k="name"></label>` : ''}
+        <button type="submit" class="btn wide" id="eod-addw">${spr(ed ? 'check' : 'plus')}<span>${T(ed ? 'eodUpdate' : 'add')}</span></button></form>
+      ${ed ? `<button type="button" class="btn link" data-act="eodCancelEdit">${T('cancel')}</button>` : ''}`;
+  }
+  function eodBal(e) {
+    const k = e.k, b = num(e.burn), eaten = dayTotals(k).k, wk = e.ws.reduce((a, x) => a + (x.kcal || 0), 0);
+    if (!(b > 0)) return `<p class="hint">${TH('eodBurnNone', { n: `<span dir="ltr">${fmt(eaten)} kcal</span>` })}</p>`;
+    if (!hasLog(k)) return `<p class="hint">${T('balNeedFood')}</p>`;
+    const bal = Math.round(b) - eaten; // the watch total already holds every workout: nothing is added to it
+    return `<dl class="bal"><div><dt>${T('balBurn')}</dt><dd dir="ltr">${fmt(b)}</dd></div><div><dt>${T('balEaten')}</dt><dd dir="ltr">− ${fmt(eaten)}</dd></div>
+      <div class="bal-r ${bal >= 0 ? 'def' : 'sur'}"><dt>${balWord(bal, k)}</dt><dd dir="ltr" id="eod-bal-n">${fmt(Math.abs(bal))}</dd></div></dl>
+      ${wk ? `<p class="fine" id="eod-incl">${TH('eodBurnIncl', { n: `<span dir="ltr">${fmt(wk)} kcal</span>` })}</p>` : ''}`;
+  }
+  function eodBurn(e) {
+    return `<label class="field"><span>${T('watchTotal')}</span><span class="input-unit"><input id="eod-burn" inputmode="numeric" autocomplete="off" value="${esc(e.burn)}" placeholder="0" data-in="eodIn" data-k="burn"><em>kcal</em></span></label>
+      <div id="eod-bal">${eodBal(e)}</div><p class="fine">${T('eodBurnNote')}</p>`;
+  }
+  // Checks the step on screen before moving on; false keeps you there with a message.
+  function eodCheck(e) {
+    if (e.list[e.i] === 'act' && (String(e.kcal).trim() || String(e.mins).trim())) { F.eodAddW(); return !e.err; } // typed but not added yet
+    const id = e.list[e.i], v = id === 'steps' ? num(e.steps) : id === 'burn' ? num(e.burn) : NaN;
+    const bad = id === 'steps' && String(e.steps).trim() && !(v >= 0 && v <= 100000) ? 'stepsTooBig' : id === 'burn' && String(e.burn).trim() && !(v >= 0 && v <= 20000) ? 'burnTooBig' : '';
+    e.err = bad ? t(bad) : '';
+    if (bad) { refreshSheet(topSheet('eod')); const el = document.getElementById('eod-' + id); if (el) el.focus(); }
+    return !bad;
+  }
+  function eodGo(i) {
+    const e = UI.eod; e.i = Math.max(0, Math.min(e.list.length - 1, i)); e.err = '';
+    refreshSheet(topSheet('eod'));
+    const s = topSheet('eod'); if (s) { s.layer.querySelector('.sheet').scrollTop = 0; const f = s.layer.querySelector('.eod-body input'); (f || s.layer.querySelector('.sheet')).focus({ preventScroll: true }); }
+  }
+  // "Skip" leaves the step as it was when the review opened.
+  function eodReset(e, id) {
+    if (id === 'steps') e.steps = e.steps0;
+    if (id === 'burn') e.burn = e.burn0;
+    if (id === 'act') { e.ws = e.ws0.map(w => Object.assign({}, w)); e.del = []; e.edit = null; e.mins = e.kcal = e.name = ''; }
+  }
+  function eodSave() {
+    const e = UI.eod; if (!e || e.saved || !eodCheck(e)) return;
+    const d = dayGet(e.k, true), had = new Set((d.workouts || []).map(w => w.id));
+    if (e.steps !== e.steps0) { const v = num(e.steps); d.steps = v > 0 ? Math.round(v) : null; }
+    if (e.burn !== e.burn0) { const v = num(e.burn); d.burn = v > 0 ? Math.round(v) : null; }
+    const del = new Set(e.del), byId = new Map(e.ws.map(w => [w.id, w]));
+    d.workouts = (d.workouts || []).filter(w => !del.has(w.id)).map(w => {
+      const x = byId.get(w.id); if (!x) return w;
+      Object.assign(w, { type: x.type, mins: x.mins, kcal: x.kcal, name: x.name });
+      if (w.type !== 'gym') { delete w.day; delete w.ex; }
+      return w;
+    });
+    for (const w of e.ws) if (!had.has(w.id) && !del.has(w.id)) d.workouts.push(Object.assign({}, w));
+    d.eod = Date.now(); e.saved = true;
+    save(); closeSheet(); render(); toast(t('eodSaved'));
+  }
+  // The reminder: a notification only while the page is hidden and allowed; otherwise the Home button
+  // turns into a quiet nudge. Browsers can't wake a closed web app on a schedule, so it never claims to.
+  const REMIND_LAST = 'qoot:remindLast';
+  let remindTimer = null;
+  function scheduleRemind() {
+    clearTimeout(remindTimer); remindTimer = null;
+    if (!S.settings.remind.on || S.demo || !S.onboarded) return;
+    const k = todayKey(), now = Date.now(), past = now >= remindAt(k);
+    if (past) remindFire(k);
+    const next = past ? remindAt(addDays(k, 1)) : remindAt(k);
+    remindTimer = setTimeout(scheduleRemind, Math.min(Math.max(next - now, 1000) + 500, 2147483647));
+  }
+  function remindFire(k) {
+    const d = S.days[k];
+    if ((d && d.eod) || localStorage.getItem(REMIND_LAST) === k) return;
+    try { localStorage.setItem(REMIND_LAST, k); } catch (err) { /* private mode */ }
+    if (UI.tab === 'home' && !sheets.length && S.onboarded && !needAuth()) render();
+    if (document.visibilityState === 'visible' || remindPerm() || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
+    navigator.serviceWorker.ready.then(reg => reg.showNotification(t('eodTitle'), { body: t('eodNotifBody'), tag: 'qoot-eod', icon: 'icons/icon-192.png', data: { url: './?eod=1' } })).catch(() => { /* no notification, the button still shows */ });
   }
   function installBlock() {
     if (PREVIEW) return '';
@@ -1899,10 +2054,10 @@ ${text}`;
   }
   const jsonOf = ch => { const o = {}; for (const id of Object.keys(ch)) o[id] = JSON.stringify(ch[id]); return o; };
   function recLoad(uid) {
-    try { const r = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); if (r && r.uid === uid) return { uid, base: r.base || {}, dirty: new Set(r.dirty || []), wipe: !!r.wipe, fresh: false }; } catch (e) { /* start over */ }
+    try { const r = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); if (r && r.uid === uid) return { uid, base: r.base || {}, dirty: new Set(r.dirty || []), wipe: !!r.wipe, fresh: !!r.fresh }; } catch (e) { /* start over */ }
     return { uid, base: {}, dirty: new Set(), wipe: false, fresh: true };
   }
-  const recSave = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify({ uid: CL.rec.uid, base: CL.rec.base, dirty: [...CL.rec.dirty], wipe: CL.rec.wipe })); } catch (e) { /* ignore */ } };
+  const recSave = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify({ uid: CL.rec.uid, base: CL.rec.base, dirty: [...CL.rec.dirty], wipe: CL.rec.wipe, fresh: CL.rec.fresh })); } catch (e) { /* ignore */ } };
   // Everything in the account, as the store confirms it (not a copy cached from an earlier visit).
   function readAll() {
     return new Promise((res, rej) => {
@@ -1958,7 +2113,7 @@ ${text}`;
     rec.fresh = false;
     if (took) {
       const key = S.settings.ai.key, before = wasReal;
-      S = migrate(fromChunks(out));
+      S = migrate(fromChunks(out)); scheduleRemind();
       if (key) S.settings.ai.key = key;
       if (!before && S.onboarded) { UI.tab = 'home'; UI.date = todayKey(); }
       setTimeout(() => toast(t(before ? 'cloudUpdated' : 'cloudBack')), 50);
@@ -1978,11 +2133,14 @@ ${text}`;
   }
   // After each save: note which documents changed, and send them a moment later.
   function cloudNote() {
-    if (CL.state !== 'on' || !CL.merged || !real()) return;
-    const now = jsonOf(chunksOf(S)); let changed = false;
-    for (const id of Object.keys(now)) if (now[id] !== CL.sent[id] && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
-    for (const id of Object.keys(CL.sent)) if (!(id in now) && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
+    // Offline (or still connecting) too: the note is kept with the data, so closing the app before the
+    // connection is back doesn't lose track of what the account hasn't seen.
+    if (!['on', 'wait', 'fail'].includes(CL.state) || !CL.rec || !real()) return;
+    const now = jsonOf(chunksOf(S)), was = CL.merged ? CL.sent : CL.boot || {}; let changed = false;
+    for (const id of Object.keys(now)) if (now[id] !== was[id] && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
+    for (const id of Object.keys(was)) if (!(id in now) && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
     if (changed) recSave();
+    if (CL.state !== 'on' || !CL.merged) return;
     clearTimeout(CL.timer); CL.timer = setTimeout(cloudFlush, 1500);
   }
   async function cloudFlush() {
@@ -2030,7 +2188,7 @@ ${text}`;
   // account, using the same documents and merging as the Claude-link copy above. The browser copy stays the
   // one the app reads, so it opens at once and works offline. A device remembers whose data it holds, so
   // another person signing in on it never sees (or receives) the previous person's data.
-  const ACCT_KEY = 'qoot:acct', OWNER_KEY = 'qoot:owner';
+  const ACCT_KEY = 'qoot:acct', OWNER_KEY = 'qoot:owner', ASIDE_KEY = 'qoot:aside';
   // On a static host (GitHub Pages, any plain file server) there is no /api: the app then runs as before accounts
   // existed, with data in this browser only. Remembered, so the sign-in screen doesn't flash on every visit.
   const NOSERVER_KEY = 'qoot:noserver';
@@ -2047,7 +2205,7 @@ ${text}`;
       r = await fetch(p, { method, credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
     } catch (e) { throw Object.assign(new Error('offline'), { code: 'offline' }); } finally { clearTimeout(tm); }
     let j = {}; try { j = await r.json(); } catch (e) { /* no body */ }
-    if (!r.ok) throw Object.assign(new Error(j.error || 'http'), { code: r.status === 401 && j.error === 'signedOut' ? 'signedOut' : 'http', api: j.error || 'server', status: r.status });
+    if (!r.ok) throw Object.assign(new Error(j.error || 'http'), { code: r.status === 401 && j.error === 'signedOut' ? 'signedOut' : r.status === 507 ? 'quota_exceeded' : 'http', api: j.error || 'server', status: r.status });
     return j;
   }
   // The server, behind the same small interface the Claude link's database offers.
@@ -2099,7 +2257,7 @@ ${text}`;
   // Removes this device's copy (data, photos, sync notes). The account keeps everything.
   function clearLocal() {
     const lng = S.settings.lang; S = defaultState(); S.settings.lang = lng;
-    try { [STORE_KEY, CLOUD_KEY, OWNER_KEY, BACKUP_KEY].forEach(k => localStorage.removeItem(k)); localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
+    try { [STORE_KEY, CLOUD_KEY, OWNER_KEY, BACKUP_KEY, ASIDE_KEY].forEach(k => localStorage.removeItem(k)); localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
     PHOTOS.clear(); THUMBS.clear();
     idbDo('readwrite', st => st.clear()).catch(() => { /* nothing stored */ });
     CL.rec = null; CL.sent = {}; CL.merged = false; CL.boot = null;
@@ -2198,7 +2356,7 @@ ${text}`;
   }
   const backupBar = () => {
     if (!backupNudge()) return '';
-    const file = CL.state === 'none' || DL;
+    const file = SERVER || CL.state === 'none' || DL;
     return `<div class="demo-bar backup-bar" id="backup-bar"><span>${T('backupNudge')}</span><span class="row-btns"><button type="button" class="btn sm" data-act="${file ? 'exportFile' : 'exportCopy'}">${T(file ? 'backupNow' : 'exportCopy')}</button><button type="button" class="icon-btn sm" data-act="snoozeBackup" aria-label="${T('backupLater')}">${spr('x')}</button></span></div>`;
   };
   const rescueNote = () => {
@@ -2278,40 +2436,49 @@ ${text}`;
     const lng = S.settings.lang;
     S = defaultState();
     Object.assign(S.settings, { lang: lng, weekStart: 5, restDays: [4] }); // the week runs Friday to Thursday, Thursday is rest
-    Object.assign(S.goals, { p: 180, f: 76, c: 200, water: 3000 });
+    Object.assign(S.goals, { p: 140, f: 70, c: 240, water: 3000 });
     S.onboarded = true; S.demo = true;
     Object.assign(S.settings, { track: { workouts: true, watch: true, steps: true }, trackAsked: true });
     const tr = (ar, en) => (lng === 'en' ? en : ar);
     const F = (name, amt, unit, k, p, f, c) => { const x = { id: 'f_' + uid(), name, amt, unit, k, p, f, c }; S.foods.push(x); return x; };
-    const oats = F(tr('شوفان', 'Oats'), 100, 'g', 379, 13.2, 6.5, 67.7);
-    const whey = F(tr('بروتين واي', 'Whey protein'), 1, 'scoop', 120, 24, 1.5, 3);
+    // Everyday foods with standard nutrition values (per 100 g or per piece); every sample meal below is built
+    // from them, so its calories and macros add up exactly. Sample data only, not a meal plan or advice.
+    const oats = F(tr('شوفان', 'Rolled oats'), 100, 'g', 379, 13.2, 6.5, 67.7);
     const milk = F(tr('حليب قليل الدسم', 'Low-fat milk'), 100, 'ml', 46, 3.3, 1.5, 4.9);
-    const chicken = F(tr('صدر دجاج مشوي', 'Grilled chicken breast'), 100, 'g', 165, 31, 3.6, 0);
-    const rice = F(tr('رز أبيض مطبوخ', 'Cooked white rice'), 100, 'g', 130, 2.7, 0.3, 28.2);
-    const egg = F(tr('بيض', 'Egg'), 1, 'piece', 78, 6.3, 5.3, 0.6);
-    const toast2 = F(tr('توست أسمر', 'Brown toast'), 1, 'slice', 80, 4, 1.1, 13.5);
-    const bread = F(tr('خبز بر', 'Whole wheat bread'), 1, 'piece', 168, 6.3, 1.7, 35);
-    const dates = F(tr('تمر سكري', 'Sukkari dates'), 1, 'piece', 30, 0.2, 0, 7.8);
-    const yog = F(tr('زبادي يوناني', 'Greek yogurt'), 1, 'piece', 100, 17.3, 0.7, 6.1);
     const banana = F(tr('موز', 'Banana'), 1, 'piece', 105, 1.3, 0.4, 27);
+    const berries = F(tr('توت مشكّل', 'Mixed berries'), 100, 'g', 50, 0.7, 0.3, 12);
+    const apple = F(tr('تفاح', 'Apple'), 1, 'piece', 95, 0.5, 0.3, 25);
+    const egg = F(tr('بيض مسلوق', 'Boiled egg'), 1, 'piece', 78, 6.3, 5.3, 0.6);
+    const wgBread = F(tr('خبز حبوب كاملة', 'Whole-grain bread'), 1, 'slice', 81, 4, 1.1, 13.8);
+    const pita = F(tr('خبز بر', 'Whole wheat pita'), 1, 'piece', 170, 6.3, 1.7, 35);
+    const salad = F(tr('سلطة خيار وطماطم', 'Cucumber and tomato salad'), 100, 'g', 16, 0.8, 0.2, 3.4);
+    const veg = F(tr('خضار مطهوة (بروكلي وجزر)', 'Cooked vegetables (broccoli, carrot)'), 100, 'g', 40, 2, 0.4, 8);
+    const chicken = F(tr('صدر دجاج مشوي', 'Grilled chicken breast'), 100, 'g', 165, 31, 3.6, 0);
+    const fish = F(tr('سمك هامور مشوي', 'Grilled grouper'), 100, 'g', 118, 24.8, 1.3, 0);
+    const tuna = F(tr('تونة بالماء', 'Tuna in water'), 100, 'g', 116, 25.5, 0.8, 0);
+    const rice = F(tr('رز مطبوخ', 'Cooked rice'), 100, 'g', 130, 2.7, 0.3, 28.2);
+    const lentils = F(tr('عدس مطبوخ', 'Cooked lentils'), 100, 'g', 116, 9, 0.4, 20.1);
+    const foul = F(tr('فول مدمس', 'Cooked fava beans'), 100, 'g', 110, 7.6, 0.4, 19.7);
+    const chickpeas = F(tr('حمص مسلوق', 'Cooked chickpeas'), 100, 'g', 164, 8.9, 2.6, 27.4);
+    const yog = F(tr('زبادي يوناني', 'Greek yogurt'), 1, 'piece', 100, 17.3, 0.7, 6.1);
+    const laban = F(tr('زبادي قليل الدسم', 'Low-fat yogurt'), 100, 'g', 63, 5.3, 1.6, 7);
+    const dates = F(tr('تمر سكري', 'Sukkari dates'), 1, 'piece', 30, 0.2, 0, 7.8);
+    const almonds = F(tr('لوز', 'Almonds'), 100, 'g', 579, 21, 50, 22);
     const oil = F(tr('زيت زيتون', 'Olive oil'), 1, 'tbsp', 119, 0, 13.5, 0);
-    const nuts = F(tr('مكسرات مشكلة', 'Mixed nuts'), 100, 'g', 607, 20, 54, 21);
     const snap = f => ({ name: f.name, unit: f.unit, per: perUnit(f) });
-    const M = (name, type, mode, data, servings = 1) => { const m = { id: 'm_' + uid(), name, photo: null, type, mode, items: mode === 'items' ? data.map(([f, amt]) => ({ fid: f.id, amt, snap: snap(f) })) : [], manual: mode === 'manual' ? data : null, servings, used: 0, last: 0 }; S.meals.push(m); return m; };
-    const shake = M(tr('مخفوق بروتين مع شوفان', 'Protein shake with oats'), 'breakfast', 'manual', { k: 392, p: 53, f: 4, c: 31 });
-    const eggs = M(tr('بيض وتوست أسمر', 'Eggs and brown toast'), 'breakfast', 'items', [[egg, 4], [toast2, 2]]);
-    const oatBowl = M(tr('شوفان بالحليب والموز', 'Oats with milk and banana'), 'breakfast', 'items', [[oats, 80], [milk, 250], [banana, 1]]);
-    const pasta = M(tr('مكرونة بالبشاميل والدجاج', 'Chicken béchamel pasta'), 'lunch', 'manual', { k: 2276, p: 116, f: 84, c: 248 }, 4);
-    const chickRice = M(tr('صدر دجاج مع رز', 'Chicken breast with rice'), 'lunch', 'items', [[chicken, 200], [rice, 300], [oil, 0.5]]);
-    const kabsa = M(tr('كبسة لحم (حصة)', 'Lamb kabsa (portion)'), 'lunch', 'manual', { k: 720, p: 38, f: 30, c: 75 });
-    const dinner = M(tr('تونة وخبز وسلطة', 'Tuna, bread and salad'), 'dinner', 'manual', { k: 460, p: 38, f: 12, c: 48 });
-    const yb = M(tr('زبادي يوناني مع موز', 'Greek yogurt and banana'), 'snack', 'items', [[yog, 1], [banana, 1]]);
-    const datesM = M(tr('تمر وقهوة', 'Dates and coffee'), 'snack', 'items', [[dates, 3]]);
-    const apple = M(tr('تفاحة', 'Apple'), 'snack', 'manual', { k: 95, p: 0, f: 0, c: 25 });
-    const nutsM = M(tr('مكسرات', 'Nuts'), 'snack', 'items', [[nuts, 30]]);
-    const shawarma = M(tr('شاورما دجاج صحن', 'Chicken shawarma plate'), 'dinner', 'manual', { k: 610, p: 42, f: 22, c: 60 });
-    const wheyMilk = M(tr('بروتين بالحليب', 'Whey with milk'), 'snack', 'items', [[whey, 1], [milk, 250]]);
-    void bread;
+    const M = (name, type, data, servings = 1) => { const m = { id: 'm_' + uid(), name, photo: null, type, mode: 'items', items: data.map(([f, amt]) => ({ fid: f.id, amt, snap: snap(f) })), manual: null, servings, used: 0, last: 0 }; S.meals.push(m); return m; };
+    const oatBowl = M(tr('شوفان بالحليب والموز', 'Oats with milk and banana'), 'breakfast', [[oats, 60], [milk, 250], [banana, 1]]);
+    const oatYog = M(tr('زبادي يوناني بالشوفان والتوت', 'Greek yogurt with oats and berries'), 'breakfast', [[yog, 1], [oats, 40], [berries, 100]]);
+    const eggs = M(tr('بيض وخبز حبوب كاملة وسلطة', 'Eggs, whole-grain bread and salad'), 'breakfast', [[egg, 2], [wgBread, 2], [salad, 100]]);
+    const foulM = M(tr('فول بزيت الزيتون مع خبز البر', 'Fava beans with olive oil and pita'), 'breakfast', [[foul, 200], [oil, 0.5], [pita, 1], [salad, 100]]);
+    const chickRice = M(tr('دجاج مشوي مع رز وخضار', 'Grilled chicken with rice and vegetables'), 'lunch', [[chicken, 150], [rice, 200], [veg, 150], [oil, 0.5]]);
+    const fishRice = M(tr('سمك مشوي مع رز وسلطة', 'Grilled fish with rice and salad'), 'lunch', [[fish, 180], [rice, 200], [salad, 150], [oil, 0.5]]);
+    const lentilM = M(tr('عدس مع خبز حبوب وزبادي', 'Lentils with whole-grain bread and yogurt'), 'dinner', [[lentils, 250], [wgBread, 1], [laban, 150]]);
+    const chickpeaM = M(tr('سلطة حمص وتونة', 'Chickpea and tuna salad'), 'dinner', [[chickpeas, 150], [tuna, 100], [salad, 150], [oil, 1]]);
+    const yogFruit = M(tr('زبادي يوناني مع موز', 'Greek yogurt and banana'), 'snack', [[yog, 1], [banana, 1]]);
+    const appleM = M(tr('تفاحة', 'An apple'), 'snack', [[apple, 1]]);
+    const datesM = M(tr('تمر وقهوة', 'Dates and coffee'), 'snack', [[dates, 3]]);
+    const nutsM = M(tr('حفنة لوز', 'A handful of almonds'), 'snack', [[almonds, 25]]);
     let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
     const pick = a => a[Math.floor(rnd() * a.length)];
     const tk = todayKey();
@@ -2348,13 +2515,12 @@ ${text}`;
       const k = addDays(tk, -i);
       if (skip.has(i)) continue;
       const rest = isRest(k);
-      logMeal(k, pick([shake, eggs, oatBowl]), 'breakfast', '08:' + mm(5, 45));
-      const lunch = pick([pasta, chickRice, kabsa, chickRice]);
-      logMeal(k, lunch, 'lunch', '14:' + mm(0, 50), lunch === pasta ? 1.25 : 1);
-      logMeal(k, pick([yb, datesM, nutsM, apple]), 'snack', '17:' + mm(0, 50));
-      if (rnd() > 0.08) logMeal(k, pick([dinner, chickRice, shawarma, eggs]), 'dinner', '20:' + mm(0, 50), rnd() > 0.85 ? 1.5 : 1);
-      if (rnd() > 0.6) logMeal(k, datesM, 'snack', '11:' + mm(0, 50));
-      if (!rest && rnd() > 0.15) logMeal(k, wheyMilk, 'snack', '22:' + mm(0, 30));
+      logMeal(k, pick([oatBowl, oatYog, eggs, foulM]), 'breakfast', '08:' + mm(5, 45));
+      logMeal(k, pick([chickRice, fishRice, chickRice, fishRice]), 'lunch', '14:' + mm(0, 50));
+      logMeal(k, pick([yogFruit, appleM, datesM, nutsM]), 'snack', '17:' + mm(0, 50));
+      if (rnd() > 0.08) logMeal(k, pick([lentilM, chickpeaM, eggs, lentilM]), 'dinner', '20:' + mm(0, 50), rnd() > 0.9 ? 1.25 : 1);
+      if (rnd() > 0.6) logMeal(k, pick([datesM, appleM]), 'snack', '11:' + mm(0, 50));
+      if (!rest && rnd() > 0.4) logMeal(k, yogFruit, 'snack', '21:' + mm(0, 30));
       const d = dayGet(k, true);
       const cups = 7 + Math.floor(rnd() * 6);
       for (let j = 0; j < cups; j++) d.water.push({ id: uid(), t: tsFor(k, pad(8 + j) + ':' + pad(Math.floor(rnd() * 59))), ml: pick([250, 330, 330, 500]) });
@@ -2374,9 +2540,9 @@ ${text}`;
       if (wrnd() > 0.1) d.steps = Math.round(5200 + wrnd() * 4300 + (d.workouts || []).reduce((a, w) => a + (w.type === 'walk' ? (w.mins || 0) * 110 : 0), 0));
     }
     // Today
-    logMeal(tk, shake, 'breakfast', '08:29');
-    logMeal(tk, pasta, 'lunch', '15:31');
-    logMeal(tk, apple, 'snack', '17:05');
+    logMeal(tk, oatBowl, 'breakfast', '08:29');
+    logMeal(tk, chickRice, 'lunch', '14:31');
+    logMeal(tk, appleM, 'snack', '17:05');
     const today = dayGet(tk, true);
     [['08:40', 500], ['11:15', 250], ['13:20', 330], ['16:00', 500]].forEach(([h, ml]) => today.water.push({ id: uid(), t: tsFor(tk, h), ml }));
     today.workouts = rotOf[tk] ? [gymDemo(tk, rotOf[tk], '18:10', 50, 410)] : [{ id: uid(), type: 'walk', mins: 35, kcal: 160, t: tsFor(tk, '18:10') }];
@@ -2584,7 +2750,7 @@ ${text}`;
   A.install = async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* ignore */ } installEvt = null; render(); };
   A.exportFile = async () => {
     const name = `qoot-backup-${todayKey()}.json`;
-    if (CL.state !== 'none') { // the Claude link: files go through the platform's save prompt
+    if (!SERVER && CL.state !== 'none') { // the Claude link: files go through the platform's save prompt
       if (!DL) { toast(t('fileUnavailable')); return; }
       try { await DL.save({ filename: name, data: backupJSON() }); backedUp(); toast(t('backupSaved')); if (UI.tab === 'home' && !sheets.length) render(); }
       catch (e) { if (e && e.code !== 'declined') toast(t(e.code === 'host_unavailable' ? 'fileHostNo' : e.code === 'rate_limited' ? 'fileBusy' : 'fileUnavailable')); }
@@ -2603,6 +2769,7 @@ ${text}`;
   A.doImport = () => { const el = document.getElementById('imp-text'); doImport(el ? el.value : ''); };
   A.reset = async () => {
     if (!(await confirmBox({ title: t('resetQ'), body: t('resetBody'), ok: t('resetDo') }))) return;
+    if (S.demo) { await leaveDemo(); return; } // only the sample data: never erases an account
     const lng = S.settings.lang; S = defaultState(); S.settings.lang = lng;
     try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
     save(); cloudWipe(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render();
@@ -2618,12 +2785,48 @@ ${text}`;
   A.trackBack = () => { UI.obStep = 1; render(); window.scrollTo(0, 0); };
   A.openTrackSettings = () => { UI.tab = 'settings'; render(); const c = document.getElementById('track-card'); if (c) c.scrollIntoView({ block: 'start' }); };
   A.openStepsGoal = () => openStepsGoal();
-  A.stepsPreset = el => { const i = document.getElementById('steps-goal'); if (i) i.value = el.dataset.v; chipOn(el); };
-  A.demo = () => { seedDemo(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); };
-  A.endDemo = async () => {
-    if (!(await confirmBox({ title: t('demoStartQ'), body: t('demoStartBody'), ok: t('demoClear') }))) return;
-    const lng = S.settings.lang; S = defaultState(); S.settings.lang = lng; save(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
+  A.openEod = () => openEod();
+  A.eodNext = () => { const e = UI.eod; if (e && eodCheck(e)) eodGo(e.i + 1); };
+  A.eodPrev = () => { const e = UI.eod; if (e) eodGo(e.i - 1); };
+  A.eodSkip = () => { const e = UI.eod; if (!e) return; eodReset(e, e.list[e.i]); if (e.i === e.list.length - 1) eodSave(); else eodGo(e.i + 1); };
+  A.eodSave = () => eodSave();
+  A.eodType = el => { const e = UI.eod; if (!e) return; e.ty = el.dataset.v; refreshSheet(topSheet('eod')); };
+  A.eodEditW = el => {
+    const e = UI.eod, w = e && e.ws.find(x => x.id === el.dataset.id); if (!w) return;
+    Object.assign(e, { edit: w.id, ty: w.type, mins: w.mins ? String(w.mins) : '', kcal: w.kcal ? String(w.kcal) : '', name: w.name || '', err: '' });
+    refreshSheet(topSheet('eod')); const f = document.getElementById('eod-kcal'); if (f) f.focus();
   };
+  A.eodCancelEdit = () => { const e = UI.eod; if (!e) return; Object.assign(e, { edit: null, mins: '', kcal: '', name: '' }); refreshSheet(topSheet('eod')); };
+  A.eodDelW = el => {
+    const e = UI.eod; if (!e) return; const id = el.dataset.id;
+    e.ws = e.ws.filter(w => w.id !== id); if (e.ws0.some(w => w.id === id)) e.del.push(id);
+    if (e.edit === id) Object.assign(e, { edit: null, mins: '', kcal: '', name: '' });
+    refreshSheet(topSheet('eod'));
+  };
+  I.eodIn = el => {
+    const e = UI.eod; if (!e) return; e[el.dataset.k] = el.value;
+    if (e.err) { e.err = ''; const er = document.getElementById('eod-err'); if (er) er.textContent = ''; }
+    if (el.dataset.k === 'steps') { const p = document.getElementById('eod-steps-p'); if (p) p.innerHTML = eodStepsProg(e); }
+    if (el.dataset.k === 'burn') { const p = document.getElementById('eod-bal'); if (p) p.innerHTML = eodBal(e); }
+  };
+  A.stepsPreset = el => { const i = document.getElementById('steps-goal'); if (i) i.value = el.dataset.v; chipOn(el); };
+  // A signed-out person's own data can still be on this device, waiting for their next sign-in. The tour
+  // sets it aside and gives it back at the end, so sample data never replaces it.
+  A.demo = () => {
+    flushSave();
+    if (real()) { try { localStorage.setItem(ASIDE_KEY, JSON.stringify(S)); } catch (e) { toast(t('storageWarn')); return; } }
+    seedDemo(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
+  };
+  A.endDemo = async () => {
+    if (await confirmBox({ title: t('demoStartQ'), body: t('demoStartBody'), ok: t('demoClear') })) await leaveDemo();
+  };
+  async function leaveDemo() {
+    const lng = S.settings.lang; let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(ASIDE_KEY) || 'null'); } catch (e) { /* nothing usable */ }
+    S = kept ? migrate(kept) : defaultState(); S.settings.lang = lng; save();
+    try { localStorage.removeItem(ASIDE_KEY); } catch (e) { /* ignore */ }
+    scheduleRemind(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
+  }
   A.authMode = el => { ACC.mode = el.dataset.v; render(); const f = document.getElementById('auth-email'); if (f && ACC.mode !== 'login') f.focus(); };
   F.authLogin = () => authDo('/api/login', { email: authVal('auth-email'), password: authVal('auth-pw') }, j => signedIn(j.user));
   F.authSignup = () => authDo('/api/signup', { name: authVal('auth-name'), email: authVal('auth-email'), password: authVal('auth-pw') }, j => signedIn(j.user));
@@ -2728,6 +2931,15 @@ ${text}`;
     const y = window.scrollY; render(); window.scrollTo(0, y);
     const again = document.querySelector(`[data-ch=track][data-k=${k}]`); if (again) again.focus({ preventScroll: true });
   };
+  // The reminder asks for notification permission only when it's turned on, and works inside the app without it.
+  C.remind = async el => {
+    S.settings.remind.on = el.checked; save();
+    if (el.checked && 'Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (err) { /* stays in-app */ } }
+    scheduleRemind();
+    const y = window.scrollY; render(); window.scrollTo(0, y);
+    const again = document.querySelector('[data-ch=remind]'); if (again) again.focus({ preventScroll: true });
+  };
+  C.remindTime = el => { if (/^([01]\d|2[0-3]):[0-5]\d$/.test(el.value)) { S.settings.remind.time = el.value; save(); scheduleRemind(); } };
   C.autoKcal = el => {
     S.settings.autoKcal = el.checked;
     if (!el.checked) S.goals.k = goals().k || S.goals.k;
@@ -2775,6 +2987,22 @@ ${text}`;
     const el = document.getElementById('steps-goal'), v = num(el ? el.value : ''), err = document.getElementById('steps-goal-err');
     if (!(v >= 500 && v <= 100000)) { if (err) err.textContent = t('stepsGoalBad'); if (el) el.focus(); return; }
     S.goals.steps = Math.round(v); save(); closeSheet(); render(); toast(t('stepsGoalSaved'));
+  };
+  // An activity added (or changed) inside "End of day" waits in the review until the day is saved.
+  F.eodAddW = () => {
+    const e = UI.eod; if (!e) return;
+    const kcal = num(e.kcal), mins = num(e.mins);
+    if (!(kcal > 0 && kcal <= 5000)) { e.err = t('eodKcalNeed'); refreshSheet(topSheet('eod')); const f = document.getElementById('eod-kcal'); if (f) f.focus(); return; }
+    const vals = { mins: mins > 0 ? Math.round(mins) : null, kcal: Math.round(kcal) };
+    const ed = e.edit && e.ws.find(w => w.id === e.edit);
+    if (ed) Object.assign(ed, vals, ed.type === 'gym' ? {} : { type: e.ty, name: e.ty === 'other' ? (e.name || '').trim().slice(0, 40) || null : null });
+    else {
+      const w = Object.assign({ id: uid(), type: e.ty, t: nowFor(e.k), name: e.ty === 'other' ? (e.name || '').trim().slice(0, 40) || null : null }, vals);
+      if (w.type === 'gym') Object.assign(w, { day: null, ex: [] });
+      e.ws.push(w);
+    }
+    Object.assign(e, { edit: null, mins: '', kcal: '', name: '', err: '' });
+    refreshSheet(topSheet('eod'));
   };
   F.addWorkout = form => {
     const kcal = num(UI.wkKcal);
@@ -2911,6 +3139,7 @@ ${text}`;
     if (CL.state === 'on' && CL.merged && CL.hiddenAt && Date.now() - CL.hiddenAt > 5 * 60000 && !CL.busy) { CL.state = 'wait'; cloudSync(); } // another device may have logged meanwhile
     const now = todayKey();
     if (now !== lastToday) { if (UI.date === lastToday) UI.date = now; lastToday = now; if (!sheets.length) render(); }
+    scheduleRemind();
   });
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if ((!S.onboarded || UI.tab === 'settings' || UI.tab === 'home') && !sheets.length) render(); });
@@ -2925,5 +3154,10 @@ ${text}`;
   render();
   loadPhotos();
   cloudStart();
+  scheduleRemind();
+  // Tapping the reminder notification opens the review (the only time it opens by itself).
+  const openFromNote = () => { if (S.onboarded && !needAuth() && !topSheet('eod')) { closeAll(); UI.tab = 'home'; render(); openEod(todayKey()); } };
+  if (/[?&]eod=1/.test(location.search)) { history.replaceState(null, '', location.pathname); setTimeout(openFromNote, 0); }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', ev => { if (ev.data && ev.data.type === 'eod') openFromNote(); });
   if (!PREVIEW && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { /* the browser decides */ });
 })();

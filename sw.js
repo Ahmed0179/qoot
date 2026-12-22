@@ -1,13 +1,13 @@
 /* Qoot service worker: keeps the app working offline.
    Change VERSION whenever you change any file listed in ASSETS. */
-const VERSION = 'qoot-2.6.0';
+const VERSION = 'qoot-2.7.0';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=2.6.0',
-  './js/i18n.js?v=2.6.0',
-  './js/brand.js?v=2.6.0',
-  './js/app.js?v=2.6.0',
+  './css/styles.css?v=2.7.0',
+  './js/i18n.js?v=2.7.0',
+  './js/brand.js?v=2.7.0',
+  './js/app.js?v=2.7.0',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -41,8 +41,19 @@ self.addEventListener('fetch', event => {
   event.respondWith(caches.open(VERSION).then(async cache => {
     const hit = await cache.match(req, { ignoreSearch: true });
     const net = fetch(req)
-      .then(res => { if (res && res.ok) cache.put(req, res.clone()); return res; })
+      .then(res => { if (res && res.ok && !(req.mode === 'navigate' && url.search)) cache.put(req, res.clone()); return res; }) // addresses like ?reset=… are never kept
       .catch(() => hit || (req.mode === 'navigate' ? cache.match('./index.html') : Response.error()));
     return hit || net;
+  }));
+});
+
+// The end-of-day reminder: tapping it brings Qoot forward (or opens it) on the review.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const win = list.find(c => c.url.startsWith(self.registration.scope));
+    if (win) { win.postMessage({ type: 'eod' }); return win.focus(); }
+    return self.clients.openWindow(url);
   }));
 });

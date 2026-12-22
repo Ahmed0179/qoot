@@ -10,11 +10,14 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const scrypt = require('util').promisify(crypto.scrypt);
 
 const ROOT = __dirname;
 const DATA = path.join(ROOT, 'data');
 const PORT = Number(process.env.SERVER_PORT || process.env.PORT || 8080);
-const HIDDEN = /^\/(server\.js|package(-lock)?\.json|data|tests|tools|scripts|node_modules|\.)/i;
+// Only the app's own files are public. Everything else in this folder (accounts, keys, logs, this file)
+// answers 404, however the address is written: the check runs on the final, normalized path.
+const PUBLIC = /^(index\.html|sw\.js|manifest\.webmanifest|(css|js|icons|fonts)\/[\w][\w./-]*)$/;
 
 /* ================= Storage ================= */
 fs.mkdirSync(path.join(DATA, 'users'), { recursive: true });
@@ -23,7 +26,7 @@ function readJSON(file, fallback) {
 }
 function writeJSON(file, obj) { // write to a temp file, then rename: never a half-written file
   const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj));
+  fs.writeFileSync(tmp, JSON.stringify(obj), { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 const CONFIG_FILE = path.join(DATA, 'config.json');
@@ -44,7 +47,9 @@ if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, crypto.randomByte
 const SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim();
 
 const USERS_FILE = path.join(DATA, 'users.json');
-let DB = readJSON(USERS_FILE, { users: {}, byEmail: {}, byGoogle: {} });
+// A missing file means a new server. One that can't be read must stop it: starting empty would let the
+// next sign-up write over every account.
+const DB = fs.existsSync(USERS_FILE) ? JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')) : { users: {}, byEmail: {}, byGoogle: {} };
 const saveDB = () => writeJSON(USERS_FILE, DB);
 const userDir = id => path.join(DATA, 'users', id);
 
@@ -54,6 +59,19 @@ const SECURITY = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN',
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups', // Google sign-in opens a popup
+};
+// What a page may load. Inline scripts run only by their hash, so text that slips into the page can't run.
+// connect-src allows any https address (and this computer) because people choose their own AI provider.
+const csp = html => {
+  const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${crypto.createHash('sha256').update(m[1].replace(/\r\n?/g, '\n')).digest('base64')}'`);
+  return ["default-src 'self'",
+    ["script-src 'self' 'wasm-unsafe-eval'", ...inline, 'https://accounts.google.com/gsi/client', 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/+esm'].join(' '),
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+    "img-src 'self' data: blob:", "media-src 'self' blob:", "font-src 'self'",
+    "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+    'frame-src https://accounts.google.com/gsi/', "worker-src 'self'", "manifest-src 'self'",
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'"].join('; ');
 };
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { ...SECURITY, ...headers });
@@ -69,14 +87,18 @@ const validEmail = e => e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const clientIp = req => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 const publicUser = u => ({ id: u.id, email: u.email, name: u.name || '', google: !!u.google, password: !!u.pw });
 
-function hashPassword(pw) {
+// scrypt runs off the main thread, so a burst of sign-ins doesn't freeze the site for everyone.
+async function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(pw, salt, 64, { N: 16384, r: 8, p: 1 });
+  const hash = await scrypt(pw, salt, 64, { N: 16384, r: 8, p: 1 });
   return { salt: salt.toString('hex'), hash: hash.toString('hex') };
 }
-function checkPassword(pw, rec) {
-  if (!rec) return false;
-  const hash = crypto.scryptSync(pw, Buffer.from(rec.salt, 'hex'), 64, { N: 16384, r: 8, p: 1 });
+// With no account to check, the same work is done against a dummy, so the time taken tells nothing.
+const NOBODY = { salt: '00'.repeat(16), hash: '00'.repeat(64) };
+async function checkPassword(pw, rec) {
+  if (pw.length > 200) return false;
+  rec = rec || NOBODY;
+  const hash = await scrypt(pw, Buffer.from(rec.salt, 'hex'), 64, { N: 16384, r: 8, p: 1 });
   return crypto.timingSafeEqual(hash, Buffer.from(rec.hash, 'hex'));
 }
 
@@ -108,15 +130,28 @@ function sessionCookie(req, u) {
   return `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${isHttps(req) ? '; Secure' : ''}`;
 }
 
-// A few tries a minute per address for sign-in and the like.
-const HITS = new Map();
-function limited(req, key, max) {
-  const k = key + '|' + clientIp(req), now = Date.now();
-  const arr = (HITS.get(k) || []).filter(t => now - t < 60000);
-  arr.push(now); HITS.set(k, arr);
-  return arr.length > max;
+// Limits on tries. Per address (which a caller may fake) and, for guessing passwords, per account
+// whatever the address.
+const HITS = new Map(), MIN = 60000;
+function recent(key, win) { const now = Date.now(), h = HITS.get(key); return h ? h.t.filter(t => now - t < win) : []; }
+function over(key, max, win) { // counts this try; true when there were already too many
+  const t = recent(key, win); if (t.length >= max) return true;
+  if (HITS.size > 50000) HITS.clear();
+  t.push(Date.now()); HITS.set(key, { t, win }); return false;
 }
-setInterval(() => { const now = Date.now(); for (const [k, v] of HITS) if (!v.some(t => now - t < 60000)) HITS.delete(k); }, 300000).unref();
+const limited = (req, key, max) => over(key + '|' + clientIp(req), max, MIN);
+const GUESSES = 30, GUESS_WIN = 15 * MIN; // wrong passwords for one account before a pause
+const guessKey = email => 'guess|' + sha256(email);
+// true or false for the password; null when the account is paused. Counted before checking, so many
+// tries sent at once are still limited; a right password takes its own try back.
+async function tryPassword(email, pw, rec) {
+  const key = guessKey(email);
+  if (over(key, GUESSES, GUESS_WIN)) return null;
+  const ok = await checkPassword(pw, rec);
+  if (ok) { const h = HITS.get(key); if (h) h.t.pop(); }
+  return ok;
+}
+setInterval(() => { const now = Date.now(); for (const [k, h] of HITS) if (!h.t.some(t => now - t < h.win)) HITS.delete(k); }, 5 * MIN).unref();
 
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -124,7 +159,8 @@ function readBody(req, limit) {
     req.on('data', c => { size += c.length; if (size > limit) { reject(Object.assign(new Error('too big'), { status: 413 })); req.destroy(); } else chunks.push(c); });
     req.on('end', () => {
       if (!size) return resolve({});
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (e) { reject(Object.assign(new Error('bad json'), { status: 400 })); }
+      let b; try { b = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { b = null; }
+      if (b && typeof b === 'object' && !Array.isArray(b)) resolve(b); else reject(Object.assign(new Error('bad json'), { status: 400 }));
     });
     req.on('error', reject);
   });
@@ -144,15 +180,6 @@ function sameOrigin(req) {
   if (!o) return true; // not a browser form or fetch from another site; the cookie is SameSite=Lax anyway
   try { return siteHosts(req).has(new URL(o).host); } catch (e) { return false; }
 }
-// The address people use (for links in emails): the page's own origin, else the configured one.
-function publicBase(req) {
-  const c = config();
-  if (c.appUrl) return c.appUrl;
-  const o = req.headers.origin;
-  if (o && sameOrigin(req)) return o.replace(/\/+$/, '');
-  return (isHttps(req) ? 'https://' : 'http://') + (req.headers['x-forwarded-host'] || req.headers.host);
-}
-
 /* ================= Email ================= */
 async function sendMail(to, subject, html) {
   const c = config();
@@ -162,7 +189,7 @@ async function sendMail(to, subject, html) {
     headers: { Authorization: 'Bearer ' + c.resendKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: c.mailFrom, to: [to], subject, html }),
   });
-  if (!r.ok) console.warn('Qoot: email failed', r.status, await r.text().catch(() => ''));
+  if (!r.ok) console.warn('Qoot: email failed', r.status); // the status only: the reply can name the person
   return r.ok;
 }
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -180,7 +207,16 @@ async function verifyGoogle(credential) {
 }
 
 /* ================= API ================= */
-const DOC_ID = /^(meta|foods|meals|d\d{4}-\d{2}[ab])$/;
+const DOC_ID = /^(meta|foods|meals|d(19|20|21)\d{2}-(0[1-9]|1[0-2])[ab])$/;
+const DOC_MAX = 1200000, USER_MAX = 40e6; // bytes: one document, and everything one account keeps
+// Reset links are built only from the configured address: one taken from the request could be faked to
+// send a person's link to someone else's site.
+const canReset = c => !!(c.resendKey && c.mailFrom && /^https?:\/\//.test(c.appUrl));
+function sizeOf(dir, skip) {
+  let n = 0;
+  try { for (const f of fs.readdirSync(dir)) if (f !== skip) n += fs.statSync(path.join(dir, f)).size; } catch (e) { /* none yet */ }
+  return n;
+}
 function newUser(email, name) {
   let id; do { id = crypto.randomBytes(9).toString('base64url'); } while (DB.users[id]);
   const u = { id, email, name: String(name || '').trim().slice(0, 60), created: Date.now(), tv: 0 };
@@ -206,7 +242,7 @@ async function api(req, res, p) {
   if (M !== 'GET' && !sameOrigin(req)) return json(res, 403, { error: 'origin' });
 
   if (p === '/api/config' && M === 'GET') {
-    return json(res, 200, { google: c.googleClientId || null, reset: !!(c.resendKey && c.mailFrom) });
+    return json(res, 200, { google: c.googleClientId || null, reset: canReset(c) });
   }
   if (p === '/api/me' && M === 'GET') {
     const u = readSession(req);
@@ -218,16 +254,21 @@ async function api(req, res, p) {
     if (!validEmail(email)) return json(res, 400, { error: 'badEmail' });
     if (pw.length < 8 || pw.length > 200) return json(res, 400, { error: 'shortPassword' });
     if (DB.byEmail[email]) return json(res, 409, { error: 'emailTaken' });
+    if (over('signups', 300, 60 * MIN)) return json(res, 429, { error: 'tooMany' }); // the whole site, an hour
+    const hash = await hashPassword(pw);
+    if (DB.byEmail[email]) return json(res, 409, { error: 'emailTaken' }); // taken while hashing
     const u = newUser(email, b.name);
-    u.pw = hashPassword(pw); saveDB();
+    u.pw = hash; saveDB();
     return json(res, 200, { user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, u) });
   }
   if (p === '/api/login' && M === 'POST') {
     if (limited(req, 'login', 8)) return json(res, 429, { error: 'tooMany' });
     const b = await readBody(req, 4096), email = normEmail(b.email), pw = String(b.password || '');
     const u = DB.users[DB.byEmail[email]];
-    if (!u || !u.pw) { if (u && u.google) return json(res, 401, { error: 'useGoogle' }); checkPassword(pw, hashPassword('x')); return json(res, 401, { error: 'badLogin' }); }
-    if (!checkPassword(pw, u.pw)) return json(res, 401, { error: 'badLogin' });
+    if (u && !u.pw && u.google) return json(res, 401, { error: 'useGoogle' });
+    const ok = await tryPassword(email, pw, u && u.pw);
+    if (ok === null) return json(res, 429, { error: 'tooMany' });
+    if (!ok || !u || !u.pw) return json(res, 401, { error: 'badLogin' });
     return json(res, 200, { user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, u) });
   }
   if (p === '/api/google' && M === 'POST') {
@@ -236,6 +277,9 @@ async function api(req, res, p) {
     if (!g) return json(res, 401, { error: 'badGoogle' });
     let u = DB.users[DB.byGoogle[g.sub]] || DB.users[DB.byEmail[g.email]]; // same email: the same account
     if (!u) u = newUser(g.email, g.name);
+    // Sign-up doesn't prove who owns an email; Google does. On first linking, a password set before it
+    // (perhaps by someone else) stops working and other devices are signed out.
+    else if (!u.google) { delete u.pw; delete u.reset; u.tv = (u.tv || 0) + 1; }
     u.google = g.sub; DB.byGoogle[g.sub] = u.id; if (!u.name && g.name) u.name = g.name;
     saveDB();
     return json(res, 200, { user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, u) });
@@ -245,18 +289,18 @@ async function api(req, res, p) {
   }
   if (p === '/api/forgot' && M === 'POST') {
     if (limited(req, 'forgot', 3)) return json(res, 429, { error: 'tooMany' });
-    if (!c.resendKey || !c.mailFrom) return json(res, 503, { error: 'noMail' });
+    if (!canReset(c)) return json(res, 503, { error: 'noMail' });
     const b = await readBody(req, 4096), email = normEmail(b.email), u = DB.users[DB.byEmail[email]];
-    if (u) { // the answer is the same either way, so it never tells who has an account
+    if (u && !over('mail|' + u.id, 3, 60 * MIN)) { // the answer is the same either way, so it never tells who has an account
       const token = crypto.randomBytes(32).toString('base64url');
       u.reset = { h: sha256(token), e: Date.now() + 3600e3 }; saveDB();
-      const link = `${publicBase(req)}/?reset=${token}`;
+      const link = `${c.appUrl}/?reset=${token}`;
       sendMail(email, 'استعادة كلمة المرور في قوت',
         `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:16px;line-height:1.7">
           <p>مرحبًا${u.name ? ' ' + escHtml(u.name) : ''}،</p>
           <p>وصلنا طلب لتعيين كلمة مرور جديدة لحسابك في قوت. اضغط الرابط التالي خلال ساعة:</p>
           <p><a href="${link}">تعيين كلمة مرور جديدة</a></p>
-          <p>إذا لم تطلب ذلك فتجاهل هذه الرسالة، وستبقى كلمة مرورك كما هي.</p></div>`).catch(e => console.warn('Qoot: email failed', e));
+          <p>إذا لم تطلب ذلك فتجاهل هذه الرسالة، وستبقى كلمة مرورك كما هي.</p></div>`).catch(e => console.warn('Qoot: email failed', e && e.name));
     }
     return json(res, 200, { ok: true });
   }
@@ -266,16 +310,18 @@ async function api(req, res, p) {
     if (pw.length < 8 || pw.length > 200) return json(res, 400, { error: 'shortPassword' });
     const u = Object.values(DB.users).find(x => x.reset && x.reset.h === h);
     if (!u || u.reset.e < Date.now()) return json(res, 400, { error: 'badToken' });
-    u.pw = hashPassword(pw); delete u.reset; u.tv = (u.tv || 0) + 1; saveDB(); // signs out every other device
+    delete u.reset; // one use only, even if two arrive together
+    u.pw = await hashPassword(pw); u.tv = (u.tv || 0) + 1; saveDB(); // signs out every other device
     return json(res, 200, { user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, u) });
   }
   if (p === '/api/password' && M === 'POST') {
     const u = readSession(req); if (!u) return json(res, 401, { error: 'signedOut' });
     if (limited(req, 'password', 5)) return json(res, 429, { error: 'tooMany' });
     const b = await readBody(req, 4096), pw = String(b.password || '');
-    if (u.pw && !checkPassword(String(b.current || ''), u.pw)) return json(res, 401, { error: 'badCurrent' });
+    const ok = !u.pw || await tryPassword(u.email, String(b.current || ''), u.pw);
+    if (!ok) return json(res, ok === null ? 429 : 401, { error: ok === null ? 'tooMany' : 'badCurrent' });
     if (pw.length < 8 || pw.length > 200) return json(res, 400, { error: 'shortPassword' });
-    u.pw = hashPassword(pw); u.tv = (u.tv || 0) + 1; saveDB();
+    u.pw = await hashPassword(pw); u.tv = (u.tv || 0) + 1; saveDB();
     return json(res, 200, { user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, u) });
   }
 
@@ -291,8 +337,11 @@ async function api(req, res, p) {
     const id = m[1]; if (!DOC_ID.test(id)) return json(res, 400, { error: 'badId' });
     const file = path.join(userDir(u.id), id + '.json');
     if (M === 'PUT') {
-      const b = await readBody(req, 400000);
-      if (!b || typeof b.data !== 'object' || !Number.isFinite(+b.u)) return json(res, 400, { error: 'badDoc' });
+      if (over('put|' + u.id, 300, MIN)) return json(res, 429, { error: 'tooMany' });
+      const b = await readBody(req, DOC_MAX);
+      if (!b.data || typeof b.data !== 'object' || !Number.isFinite(+b.u)) return json(res, 400, { error: 'badDoc' });
+      if (DB.users[u.id] !== u) return json(res, 401, { error: 'signedOut' }); // deleted while this was arriving
+      if (sizeOf(userDir(u.id), id + '.json') + JSON.stringify(b.data).length > USER_MAX) return json(res, 507, { error: 'quota' });
       fs.mkdirSync(userDir(u.id), { recursive: true });
       writeJSON(file, { v: 1, u: +b.u, data: b.data });
       return json(res, 200, { ok: true });
@@ -302,7 +351,8 @@ async function api(req, res, p) {
   if (p === '/api/account' && M === 'DELETE') { // removes the account and all its data
     if (!u) return json(res, 401, { error: 'signedOut' });
     const b = await readBody(req, 4096);
-    if (u.pw && !checkPassword(String(b.password || ''), u.pw)) return json(res, 401, { error: 'badCurrent' });
+    const ok = !u.pw || await tryPassword(u.email, String(b.password || ''), u.pw);
+    if (!ok) return json(res, ok === null ? 429 : 401, { error: ok === null ? 'tooMany' : 'badCurrent' });
     delete DB.byEmail[u.email]; if (u.google) delete DB.byGoogle[u.google]; delete DB.users[u.id]; saveDB();
     fs.rmSync(userDir(u.id), { recursive: true, force: true });
     return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, null) });
@@ -328,34 +378,34 @@ const TYPES = {
 };
 const COMPRESS = /\.(html|js|mjs|css|json|webmanifest|svg|txt|md)$/;
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  // One bad request must never stop the server.
+  handle(req, res).catch(e => { console.error('Qoot: request failed', e && e.message); if (!res.headersSent) send(res, 500, 'Server Error'); else res.destroy(); });
+});
+async function handle(req, res) {
   let urlPath;
   try { urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return send(res, 400, 'Bad Request'); }
+  if (/[\0\\]/.test(urlPath)) return send(res, 400, 'Bad Request');
   if (urlPath.startsWith('/api/')) {
     try { return await api(req, res, urlPath); } catch (e) {
+      if (!e.status) console.error('Qoot API error', e && e.message);
       if (!res.headersSent) return json(res, e.status || 500, { error: e.status ? 'badRequest' : 'server' });
-      console.error('Qoot API error', e); return;
+      return;
     }
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
   if (urlPath === '/healthz') return send(res, 200, 'ok', { 'Content-Type': 'text/plain' });
-  if (HIDDEN.test(urlPath)) return send(res, 404, 'Not Found');
-  if (urlPath.endsWith('/')) urlPath += 'index.html';
 
-  const file = path.join(ROOT, urlPath);
-  if (!file.startsWith(ROOT + path.sep)) return send(res, 403, 'Forbidden');
+  const rel = path.posix.normalize(urlPath).replace(/^\/+/, '') || 'index.html';
+  if (!PUBLIC.test(rel) || rel.split('/').some(x => x === '..')) return send(res, 404, 'Not Found');
+  const file = path.join(ROOT, rel);
+  let st; try { st = await fs.promises.stat(file); } catch (e) { st = null; }
+  if (!st || !st.isFile()) return send(res, 404, 'Not Found');
+  return serveFile(req, res, file, st);
+}
 
-  fs.stat(file, (err, st) => {
-    if (err || !st.isFile()) {
-      if (!path.extname(urlPath)) return serveFile(req, res, path.join(ROOT, 'index.html'));
-      return send(res, 404, 'Not Found');
-    }
-    serveFile(req, res, file, st);
-  });
-});
-
-function serveFile(req, res, file, st) {
-  st = st || fs.statSync(file);
+async function serveFile(req, res, file, st) {
   const ext = path.extname(file).toLowerCase();
   const name = path.basename(file);
   const etag = `W/"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`;
@@ -369,6 +419,7 @@ function serveFile(req, res, file, st) {
     Vary: 'Accept-Encoding',
   };
   if (name === 'sw.js') headers['Service-Worker-Allowed'] = '/';
+  if (ext === '.html') headers['Content-Security-Policy'] = csp(await fs.promises.readFile(file, 'utf8'));
   if (req.headers['if-none-match'] === etag) return send(res, 304, null, headers);
 
   const gzip = COMPRESS.test(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');

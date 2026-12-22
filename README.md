@@ -9,7 +9,7 @@
 
 # قوت · Qoot
 
-تطبيق **مفتوح المصدر** لتتبع السعرات والماكروز والماء والنشاط الرياضي والوزن، بتصميم بكسلات ليلي: قمر يمتلي مع سعراتك، وقطة تنام إذا يومك فاضي. عربي أولًا ومعه الإنجليزي، يشتغل في المتصفح ويتثبت على الجوال كتطبيق، ولكل مستخدم حساب تُحفظ فيه بياناته على خادم صغير بلا أي مكتبات خارجية.
+تطبيق **مفتوح المصدر** لتتبع السعرات والماكروز والماء والنشاط الرياضي والوزن، بتصميم بكسلات ليلي: قمر يمتلي مع سعراتك، وقطة سوداء ترافقك. عربي أولًا ومعه الإنجليزي، يشتغل في المتصفح ويتثبت على الجوال كتطبيق، ولكل مستخدم حساب تُحفظ فيه بياناته على خادم صغير بلا أي مكتبات خارجية.
 
 > **موقع تجريبي:** [qoot.go.altare.global](https://qoot.go.altare.global) — ما زال قيد التطوير وقد تتغيّر بعض مزاياه.
 
@@ -74,11 +74,11 @@ PORT=8000 node server.js
 `server.js` يقدّم ملفات التطبيق ويدير الحسابات، ويحفظ كل شيء في مجلد `data/` (لا يُرفع إلى GitHub ولا يظهر للزوار):
 
 - `data/users.json` الحسابات (كلمات المرور مشفّرة بـ scrypt)، و`data/users/<id>/` بيانات كل مستخدم.
-- `data/config.json` إعدادات اختيارية: `googleClientId` لتسجيل الدخول بحساب Google، و`resendKey` و`mailFrom` لإرسال رسائل «نسيت كلمة المرور» عبر [Resend](https://resend.com)، و`appUrl` لعنوان الموقع. يمكن وضعها أيضًا في متغيرات البيئة `GOOGLE_CLIENT_ID` و`RESEND_API_KEY` و`MAIL_FROM` و`APP_URL`.
+- `data/config.json` إعدادات اختيارية: `googleClientId` لتسجيل الدخول بحساب Google، و`resendKey` و`mailFrom` لإرسال رسائل «نسيت كلمة المرور» عبر [Resend](https://resend.com)، و`appUrl` لعنوان الموقع (مثل `https://example.com`، وهو مطلوب لرسائل الاستعادة). يمكن وضعها أيضًا في متغيرات البيئة `GOOGLE_CLIENT_ID` و`RESEND_API_KEY` و`MAIL_FROM` و`APP_URL`.
 
 وإن شغّلته بخادم ملفات عادي (مثل `python3 -m http.server`) يعمل بلا حسابات، وتبقى البيانات في المتصفح فقط.
 
-اضغط «جرّب ببيانات تجريبية» لتشوف التطبيق ممتلي ببيانات أسبوعين، وتقدر تمسحها وتبدأ ببياناتك من الشريط اللي فوق.
+اضغط «جرّب ببيانات تجريبية» لتشوف التطبيق ممتلي ببيانات ستة أسابيع، وتقدر تمسحها وتبدأ ببياناتك من الشريط اللي فوق.
 
 ## انشره مجانًا على GitHub Pages
 
@@ -100,6 +100,21 @@ PORT=8000 node server.js
 إيقاف أي خيار يخفيه فقط، ولا يحذف ما سجّلته. تُحفظ الاختيارات في `settings.track` والخطوات في `days[يوم].steps`، وتتزامن مع حسابك مثل بقية بياناتك.
 
 **التكاملات المدعومة فعلًا: لا يوجد ربط مباشر بأي ساعة أو منصة.** قوت تطبيق ويب، وApple Health وHealth Connect متاحان للتطبيقات الأصلية فقط، وربط قارمن أو Google Health API (بديل Fitbit) يحتاج موافقة الشركة ومراجعة أمنية وخادمًا يستقبل البيانات. لذلك لا يطلب قوت أي صلاحية، والإدخال يدوي من تطبيق الساعة أو الصحة.
+
+## نهاية نشاط اليوم
+
+زر **«نهاية نشاط اليوم»** في الرئيسية يفتح مراجعة قصيرة خطوة بخطوة، مع مؤشر للتقدّم وأزرار «السابق» و«التالي» و«تخطٍّ» و«حفظ اليوم»:
+
+1. **ملخص اليوم**: ما سجّلته فعلًا من طعام وماء ونشاط وخطوات وحرق، وما اكتمل منه وما ينقص.
+2. **الخطوات**: تُدخل عدد خطوات اليوم أو تعدّله يدويًا.
+3. **النشاط الرياضي**: تضيف نشاطًا أو تعدّله أو تحذفه، أو تتخطى الخطوة إذا لم تتمرن.
+4. **إجمالي الحرق**: تُدخل «الإجمالي» من ساعتك، ويعرض قوت الحرق مقابل الأكل والعجز أو الفائض. الإجمالي يشمل حرق الراحة والنشاط، فلا تُضاف سعرات التمارين عليه مرة ثانية.
+
+تظهر الخطوات 2 إلى 4 فقط إذا كان خيارها مفعّلًا في الإعدادات. لا يُحفظ شيء قبل «حفظ اليوم»، والحفظ يضبط القيم ولا يكرّرها، فإعادة فتح المراجعة لا تنشئ سجلًا مكررًا. وبعد منتصف الليل وحتى الرابعة فجرًا تراجع اليوم السابق، وتاريخه ظاهر أعلى النافذة.
+
+**التذكير اليومي (اختياري)**: يُفعَّل من **الإعدادات ← متابعة النشاط** مع وقت تختاره، ولا يُطلب إذن الإشعارات إلا عند تفعيله. يصل الإشعار والتطبيق مفتوح أو في الخلفية فقط، لأن المتصفحات لا تسمح لتطبيقات الويب بجدولة إشعار وهي مغلقة (يحتاج ذلك خادم Web Push، وهو غير منفّذ). إن فاتك التذكير أو رفضت الإشعارات، يظهر الزر مميزًا في الرئيسية بدل أي نافذة مفاجئة.
+
+**البيانات التجريبية**: «جرّب ببيانات تجريبية» يملأ التطبيق بستة أسابيع من وجبات يومية متنوعة (شوفان وفواكه، بيض وخبز حبوب، دجاج أو سمك مع رز وخضار، بقول وزبادي). كل وجبة مبنية من أطعمة بقيم غذائية معيارية فتتطابق سعراتها وماكروزها، وهي للتوضيح فقط وليست خطة غذائية أو توصية. زر «ابدأ ببياناتي» يحذفها ويبدأ سجلك.
 
 ## ملاحظات
 
@@ -124,16 +139,20 @@ scripts/build-single.mjs  يبني نسخة من ملف واحد في dist/
 tools/make_logo.py        يعيد بناء الشعار والأيقونات من خط Handjet
 tools/screenshots.py      يلتقط صور هذا الملف
 tests/e2e.py              اختبار آلي في المتصفح (Playwright)
+tests/server.mjs          اختبار الخادم والحماية (node tests/server.mjs)
+tests/accounts.py         اختبار الحسابات والتجربة والمزامنة في المتصفح
 ```
 
 ما فيه مكتبات ولا خطوة بناء: JavaScript عادي يقرؤه أي أحد ويعدّل عليه.
 
 ## الخصوصية
 
-على الموقع، تُحفظ بيانات كل مستخدم في حسابه على الخادم، ولا يراها أي مستخدم آخر، ونسخة منها في المتصفح ليعمل التطبيق بلا إنترنت. الصور ومفتاح الذكاء الاصطناعي لا يخرجان من جهازك. وتخرج طلبات أخرى من جهازك في حالتين فقط، وبطلبك:
+على الموقع، تُحفظ بيانات كل مستخدم في حسابه على الخادم، ولا يراها أي مستخدم آخر، ونسخة منها في المتصفح ليعمل التطبيق بلا إنترنت. البيانات غير مشفّرة على قرص الخادم، فمن يديره يستطيع قراءتها؛ أما كلمات المرور فلا تُحفظ إلا بصمتها (scrypt). الصور لا تخرج من جهازك، ومفتاح الذكاء الاصطناعي لا يصل إلى خادم قوت بل يُرسل مباشرة إلى الخدمة التي اخترتها. البيانات التجريبية لا تُزامن مع أي حساب. ولا تخرج من جهازك طلبات أخرى إلا في هذه الحالات:
 
 - **البحث في Open Food Facts**: كلمة البحث أو رقم الباركود.
-- **الذكاء الاصطناعي** (إذا فعّلته): الأكل اللي ما لقاه في أطعمتك، ومعه قائمة أطعمتك المحفوظة بقيمها عشان يحسب منها، ويروح للخدمة اللي اخترتها.
+- **الذكاء الاصطناعي** (إذا فعّلته): الأكل اللي ما لقاه في أطعمتك، ومعه قائمة أطعمتك المحفوظة بقيمها (حتى 150 طعامًا) عشان يحسب منها، ويروح للخدمة اللي اخترتها. ما يُرسل اسمك ولا وزنك ولا بقية سجلك.
+- **مسح الباركود**: إذا كان متصفحك لا يدعمه، تُحمَّل مكتبة المسح من jsDelivr. الصورة نفسها تُقرأ على جهازك.
+- **تسجيل الدخول بحساب Google**: يُحمَّل زر Google فقط إذا فعّله صاحب الخادم.
 
 **على رابط Claude** تختلف الصورة شوي: ذاكرة المتصفح هناك ممكن تنمسح، فإذا كنت صاحب الرابط (أو أعطاك صلاحية التعديل) ومسجّل دخول، تنحفظ نسخة من بياناتك في مساحة خاصة فيك داخل قاعدة بيانات الرابط على Claude، وترجع لك لو انمسح المتصفح وتلقاها في أي جهاز. الصور ومفتاح الذكاء الاصطناعي ما يطلعون من متصفحك. واللي يفتحون الرابط العام بدون صلاحية تعديل تبقى بياناتهم في متصفحهم، ويذكّرهم التطبيق يحفظون نسخة احتياطية كل أسبوع.
 
@@ -154,7 +173,7 @@ tests/e2e.py              اختبار آلي في المتصفح (Playwright)
 
 ## English
 
-**Qoot** (قوت, Arabic for *sustenance*, one's daily food) is an open-source tracker for calories, macros, water, workouts and weight, drawn in pixels: a moon that fills up with your calories and a cat that sleeps when your day is empty. It is Arabic-first with an English interface, runs in the browser, installs on a phone, and gives each person an account whose data lives on a small dependency-free server.
+**Qoot** (قوت, Arabic for *sustenance*, one's daily food) is an open-source tracker for calories, macros, water, workouts and weight, drawn in pixels: a moon that fills up with your calories and a black cat that keeps you company. It is Arabic-first with an English interface, runs in the browser, installs on a phone, and gives each person an account whose data lives on a small dependency-free server.
 
 > **Beta site:** [qoot.go.altare.global](https://qoot.go.altare.global) — still in development; some features may change.
 
@@ -174,7 +193,7 @@ tests/e2e.py              اختبار آلي في المتصفح (Playwright)
 
 **AI (optional):** in *Settings → AI*, choose **Claude** (an API key from [console.anthropic.com](https://console.anthropic.com); default model `claude-haiku-5-5`) or **OpenAI-compatible** (any `/chat/completions` service: base URL, key and model; also a local model through Ollama at `http://localhost:11434/v1` with the app's address in `OLLAMA_ORIGINS`, or LM Studio with CORS on). The key is stored only in your browser, is left out of backups, and requests go straight from your device to the provider. Use a key with a spending limit.
 
-**Run it:** `PORT=8000 node server.js` (Node 18+) in this folder, then open `http://localhost:8000`. No build step, no dependencies. The server keeps accounts and data in `data/` (never served, not in git); optional settings in `data/config.json` or env vars: `GOOGLE_CLIENT_ID` (Google sign-in), `RESEND_API_KEY` + `MAIL_FROM` (password-reset emails), `APP_URL`. Served by any static file server instead, it runs without accounts and keeps data in the browser.
+**Run it:** `PORT=8000 node server.js` (Node 18+) in this folder, then open `http://localhost:8000`. No build step, no dependencies. The server keeps accounts and data in `data/` (never served, not in git); optional settings in `data/config.json` or env vars: `GOOGLE_CLIENT_ID` (Google sign-in), `RESEND_API_KEY` + `MAIL_FROM` + `APP_URL` (password-reset emails need all three). Served by any static file server instead, it runs without accounts and keeps data in the browser.
 
 **Deploy:** push to GitHub, then *Settings → Pages → Deploy from a branch → main / (root)*. Install, offline use and camera scanning need `https`.
 
@@ -182,11 +201,13 @@ tests/e2e.py              اختبار آلي في المتصفح (Playwright)
 
 **Tests:** `pip install playwright && playwright install chromium && python3 tests/e2e.py` (outside services are mocked).
 
-**Privacy:** on the site, each person's data is kept in their account on the server (no other user can see it), with a copy in the browser for offline use; photos and the AI key stay on the device. Besides that, only two things leave your device, when you ask for them: Open Food Facts searches (the search words or barcode), and AI requests (the foods that weren't matched, plus your saved foods and their values) to the provider you chose.
+**Privacy:** on the site, each person's data is kept in their account on the server (no other user can see it), with a copy in the browser for offline use; photos stay on the device, and the AI key never reaches Qoot's server: it goes only to the provider you chose. Data isn't encrypted on the server's disk, so whoever runs the server can read it; passwords are kept only as scrypt hashes. Sample data is never synced. Besides that, these leave your device: Open Food Facts searches (the search words or barcode); AI requests to your provider (the foods that weren't matched, plus up to 150 saved foods with their values — not your name, weight or the rest of your log); the barcode library, loaded from jsDelivr when your browser has no scanner of its own; and Google's sign-in button, only when the server's owner enabled it.
 
 **On the Claude link** browser storage can be wiped, so if you own the link (or it's shared with you as an editor) and you're signed in, a copy of your data is also kept in your own private space of the link's database on Claude. It comes back after a cleared browser and follows you to other devices. Photos and the AI key never leave your browser. People on the public link without edit access keep their data in their browser, and the app nudges them to save a backup every week.
 
 **Activity and steps (optional):** after creating an account, an optional step asks what you want to follow, and you can skip it. *Settings → Activity tracking* has three independent switches you can change any time: **activity and workouts**, **watch or fitness device data** (the watch's Total, entered by hand, for the daily deficit), and **daily steps** (today's count, a goal that defaults to 8,000, and progress on Home, the Activity page and Reports). Turning one off only hides it; nothing you logged is deleted. Choices live in `settings.track`, steps in `days[day].steps`, and both sync with your account. **Supported integrations: none.** Apple Health and Health Connect are only available to native apps, and Garmin's API or the Google Health API (Fitbit's successor) need company approval, a security review and a receiving server. Qoot asks for no permission; you copy the numbers from your watch or health app.
+
+**End of day:** the **End of day** button on Home opens a short step-by-step review with a progress indicator and Back, Next, Skip and Save the day: (1) a summary of what you actually logged (food, water, activity, steps, burn) and what's missing; (2) today's steps, typed in; (3) activity: add, edit or remove one, or skip if you didn't train; (4) the watch's total burn, with burn versus food and the deficit or surplus. The watch total already covers resting and active burn, so workout calories are never added to it again. Steps 2–4 only appear when that option is on. Nothing is written until Save the day, and saving sets values rather than adding them, so reopening the review never creates duplicates. Between midnight and 4 am it reviews the day before, with the date shown on top. **Daily reminder (optional):** turn it on in *Settings → Activity tracking* with a time; notification permission is only asked for then. The notification arrives only while the app is open or in the background, since browsers can't wake a closed web app on a schedule without a Web Push server (not implemented). If you miss it or block notifications, the Home button stands out instead of any pop-up. **Sample data:** six weeks of varied everyday meals (oats and fruit, eggs and whole-grain bread, chicken or fish with rice and vegetables, beans and yogurt), each built from foods with standard nutrition values so calories and macros add up. It's for a tour only, not a meal plan or advice; *Start with my own data* clears it.
 
 **Notes:** workouts are entered by hand — there's no direct link between the app and a smartwatch (Garmin or otherwise), since that needs a backend and the manufacturer's API approval, and Qoot is deliberately backend-free. Open your watch or health app, read off the minutes and calories burned, and type them in. Barcode scanning uses `BarcodeDetector`, or loads [barcode-detector](https://github.com/Sec-ant/barcode-detector) on first scan where it's missing; you can always type the number.
 
