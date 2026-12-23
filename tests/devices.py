@@ -23,7 +23,12 @@ def sign(p, email, pw=PW, new=False):
     p.fill('#auth-email', email); p.fill('#auth-pw', pw); p.click('form.auth button[type=submit]')
     if new: p.wait_for_selector('#ob-start'); p.click('#ob-start'); p.wait_for_selector('.track-setup'); p.click('#track-skip')
     p.wait_for_selector('.week')
-def sync(p): p.wait_for_timeout(1650); p.wait_for_function("Qoot.cloud.state === 'on' && !Qoot.cloud.dirty.length", timeout=12000); p.wait_for_timeout(100)
+def until(g, js):  # wait_for_function would need eval, which the page refuses
+    for _ in range(200):
+        if g.evaluate(js): return
+        g.wait_for_timeout(50)
+    raise AssertionError('never: ' + js)
+def sync(p): p.wait_for_timeout(1650); until(p, "Qoot.cloud.state === 'on' && !Qoot.cloud.dirty.length"); p.wait_for_timeout(100)
 def again(p): p.reload(); p.wait_for_selector('.week'); sync(p)
 def eat(p, name, prot=20):
     p.click('#tab-home'); p.locator('#fab, [data-act=openAdd]').first.click(); p.click(top('[data-act=addTab][data-v=manual]')); p.fill(top('#qk-name'), name)

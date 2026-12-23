@@ -448,6 +448,7 @@ try:
         ok('weekly report has 7 days with weight column', pg.locator('#print .rp-tbl tbody tr').count() == 7 and pg.locator('#print .rp-tbl th').count() == 9)
         ok('printed report has a deficit column and the running deficit', 'العجز' in pg.locator('#print .rp-tbl thead').inner_text() and f'{3200 - eaten:,}' in pg.locator('#print .rp-tbl tbody').inner_text() and 'العجز التراكمي' in txt(pg, '#print .rp-k'))
         pg.pdf(path=str(SHOTS / 'report-week.pdf'), format='A4', print_background=True)
+        pg.emulate_media(media='print'); ok('the printed page is light, so its margins are not black', pg.evaluate('getComputedStyle(document.documentElement).colorScheme') == 'light'); pg.emulate_media(media='null')
         pg.click('[data-act=dmode][data-v=month]')
         ok('month has 28-31 columns', 28 <= pg.locator('#ro-cal ~ .cw .col').count() <= 31)
         pg.click('#print-btn'); ok('monthly report', 'التقرير الشهري' in txt(pg, '#print .rp-t h1'))

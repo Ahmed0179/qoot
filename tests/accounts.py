@@ -29,7 +29,12 @@ def watch(pg, who):
 def auth(pg, email, pw, new=False):
     if new: pg.click('[data-act=authMode][data-v=signup]')
     pg.fill('#auth-email', email); pg.fill('#auth-pw', pw); pg.click('form.auth button[type=submit]')
-def synced(pg): pg.wait_for_timeout(1700); pg.wait_for_function("Qoot.cloud.state === 'on' && Qoot.cloud.dirty.length === 0", timeout=10000)
+def until(g, js):  # wait_for_function would need eval, which the page refuses
+    for _ in range(200):
+        if g.evaluate(js): return
+        g.wait_for_timeout(50)
+    raise AssertionError('never: ' + js)
+def synced(pg): pg.wait_for_timeout(1700); until(pg, "Qoot.cloud.state === 'on' && Qoot.cloud.dirty.length === 0")
 def logout(pg): pg.click('#tab-settings'); pg.click('#logout-btn'); pg.click(top('#confirm-yes')); pg.wait_for_selector('.auth')
 def end_demo(pg): pg.click('[data-act=endDemo]'); pg.click(top('#confirm-yes'))
 docs = lambda pg: pg.evaluate("fetch('/api/data').then(r => r.json()).then(j => j.docs || [])")
@@ -164,11 +169,6 @@ try:
         def posts(g, what): s = []; g.on('request', lambda r: s.append(r) if r.method != 'GET' and r.url.endswith(what) else None); return s
         def hold(c, what): h = []; c.route('**' + what, lambda r: h.append(r)); return h
         def answer(c, what, status, **body): c.unroute('**' + what); c.route('**' + what, lambda r: r.fulfill(status=status, json=body))
-        def until(g, js):  # wait_for_function would need eval, which the page refuses
-            for _ in range(80):
-                if g.evaluate(js): return
-                g.wait_for_timeout(50)
-            raise AssertionError('never: ' + js)
         send = lambda g: g.click('form.auth button[type=submit]')
         OLD = '?reset=' + 'x' * 40
 

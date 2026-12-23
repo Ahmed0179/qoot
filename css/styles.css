@@ -557,7 +557,7 @@ input[type=time], input[type=date] { color-scheme: dark; }
 /* ---------- printed report ---------- */
 @media print {
   @page { size: A4; margin: 14mm; }
-  html, body { background: #fff !important; color: #111 !important; }
+  html, body { background: #fff !important; color: #111 !important; color-scheme: light !important; } /* dark would print black margins */
   #app, #sheets, #toast { display: none !important; }
   #print { display: block; }
   .rp { color: #111; font: 10.5pt/1.45 var(--font); }

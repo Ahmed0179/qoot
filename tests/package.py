@@ -26,7 +26,12 @@ def watch(p):
     p.on('response',lambda r:r.status>=400 and r.status!=401 and bad.append(f'{r.status} {r.url}')); p.on('requestfailed',lambda r:'ERR_ABORTED' not in (r.failure or '') and bad.append(f'failed {r.url} {r.failure}'))
 def join(g,email):
     g.wait_for_selector('.auth'); g.click('[data-act=authMode][data-v=signup]'); g.fill('#auth-email',email); g.fill('#auth-pw','password-p1'); g.click('form.auth button[type=submit]'); g.wait_for_selector('#ob-start')
-def synced(g): g.wait_for_timeout(1800); g.wait_for_function("Qoot.cloud.state==='on'&&!Qoot.cloud.dirty.length")
+def until(g, js):  # wait_for_function would need eval, which the page refuses
+    for _ in range(200):
+        if g.evaluate(js): return
+        g.wait_for_timeout(50)
+    raise AssertionError('never: ' + js)
+def synced(g): g.wait_for_timeout(1800); until(g,"Qoot.cloud.state==='on'&&!Qoot.cloud.dirty.length")
 top=lambda x:f'.layer.open:not(:has(~ .layer.open)) {x}'
 OVER="""() => { const w=innerWidth,out=[]; if(document.documentElement.scrollWidth>w) out.push('scroll '+document.documentElement.scrollWidth);
  for(const e of document.querySelectorAll('button,h1,h2,h3,label,.tile,nav *')){ const r=e.getBoundingClientRect(); if(!r.width||getComputedStyle(e).visibility==='hidden') continue;
@@ -68,7 +73,7 @@ try:
         s=serve(); c.set_offline(False); g.reload(); g.wait_for_selector('.week'); g.click('#tab-settings')
         with g.expect_download() as d: g.click('#export-file')
         f=str(TMP / 'backup.json'); d.value.save_as(f)
-        c2=p.chromium.launch_persistent_context(str(TMP / 'two'),**kw); q=c2.pages[0]; watch(q); q.goto(U); join(q,'two@qoot.test'); q.click('#ob-start'); q.click('#track-skip'); q.wait_for_selector('.week'); q.click('#tab-settings'); q.click('#import-btn'); q.set_input_files(top('#imp-file'),f); q.wait_for_function("Object.values(Qoot.state.days).some(d=>d.log.length)"); synced(q)
+        c2=p.chromium.launch_persistent_context(str(TMP / 'two'),**kw); q=c2.pages[0]; watch(q); q.goto(U); join(q,'two@qoot.test'); q.click('#ob-start'); q.click('#track-skip'); q.wait_for_selector('.week'); q.click('#tab-settings'); q.click('#import-btn'); q.set_input_files(top('#imp-file'),f); until(q,"Object.values(Qoot.state.days).some(d=>d.log.length)"); synced(q)
         ok('backup restored in a fresh profile, identical',q.evaluate(SNAP)==snap,(q.evaluate(SNAP),snap)); c2.close(); c.close()
         # layouts
         b=p.chromium.launch(executable_path=os.environ.get('CHROME') or None)
