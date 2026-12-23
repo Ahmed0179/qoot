@@ -13,7 +13,7 @@ the weekly/monthly/yearly dashboard, the weekly rating,
 printing, backup and restore, English/LTR, small screens and the single-file preview.
 """
 from datetime import datetime
-import json, os, re, struct, subprocess, sys, time, zlib, pathlib
+import json, os, re, struct, subprocess, sys, time, urllib.parse, zlib, pathlib
 from playwright.sync_api import sync_playwright
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -69,7 +69,11 @@ def mock_anthropic(route):
     route.fulfill(status=200, content_type='application/json', body=json.dumps({'content': [{'type': 'text', 'text': 'Here you go:\n' + json.dumps(items, ensure_ascii=False)}]}))
 PRODUCT = {'code': '6281007000001', 'product_name_ar': 'لبن المراعي', 'product_name': 'Almarai Laban', 'brands': 'Almarai',
            'nutriments': {'energy-kcal_100g': 60, 'proteins_100g': 3.2, 'fat_100g': 3, 'carbohydrates_100g': 4.7}, 'serving_quantity': 180, 'serving_size': '180 ml'}
-def mock_off_search(route): route.fulfill(status=200, content_type='application/json', body=json.dumps({'products': [PRODUCT]}))
+OFF_SEEN = []
+def mock_off_search(route):  # search.openfoodfacts.org gives the brands as a list, each with a language in front
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query)['q'][0]; OFF_SEEN.append(q)
+    if q.startswith('down'): return route.fulfill(status=503, body='')
+    route.fulfill(status=200, content_type='application/json', body=json.dumps({'hits': [] if q.startswith('abroad') and 'countries:' in q else [{**PRODUCT, 'brands': ['xx:Almarai', 'xx:المراعي']}]}))
 def mock_off_product(route): route.fulfill(status=200, content_type='application/json', body=json.dumps({'status': 1, 'code': PRODUCT['code'], 'product': PRODUCT}))
 
 try:
@@ -83,7 +87,7 @@ try:
         ctx = b.new_context(**mob, accept_downloads=True)
         ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=f'http://localhost:{PORT}')
         ctx.route('https://api.anthropic.com/v1/messages', mock_anthropic)
-        ctx.route('https://*.openfoodfacts.org/cgi/search.pl*', mock_off_search)
+        ctx.route('https://search.openfoodfacts.org/search*', mock_off_search)
         ctx.route('https://world.openfoodfacts.org/api/v2/product/**', mock_off_product)
         pg = ctx.new_page(); watch(pg, 'app')
         pg.add_init_script('window.print = () => { window.__printed = (window.__printed || 0) + 1; };')
@@ -210,8 +214,12 @@ try:
         # ---------- Open Food Facts search and barcode (mocked) ----------
         open_add(pg); pg.wait_for_selector(top('[data-act=addTab][data-v=off]'))
         pg.click(top('[data-act=addTab][data-v=off]')); pg.click(top('[data-act=addType][data-v=snack]'))
+        pg.fill(top('#off-q'), 'Down'); pg.click(top('#off-go')); pg.wait_for_selector(top('#off-res .err'))
+        ok('Open Food Facts not answering: the page says so', 'تعذّر الاتصال' in txt(pg, top('#off-res'))); problems[:] = [x for x in problems if 'status of 503' not in x]
+        OFF_SEEN.clear(); pg.fill(top('#off-q'), 'Abroad "Lay’s" (3.5%): AND'); pg.click(top('#off-go')); pg.wait_for_selector(top('[data-act=offPick]'))
+        ok('Saudi products are asked for first, then all, without the signs the service reads as commands', OFF_SEEN == ['abroad lay’s 3.5 and countries:"en:saudi-arabia"', 'abroad lay’s 3.5 and'], OFF_SEEN)
         pg.fill(top('#off-q'), 'لبن'); pg.click(top('#off-go')); pg.wait_for_selector(top('[data-act=offPick]'))
-        ok('Open Food Facts result listed', 'لبن المراعي' in txt(pg, top('#off-res')))
+        ok('Open Food Facts result listed, with a clean brand', 'لبن المراعي' in txt(pg, top('#off-res')) and 'Almarai' in txt(pg, top('#off-res')) and 'xx:' not in txt(pg, top('#off-res')))
         pg.click(top('[data-act=offPick]')); pg.wait_for_selector(top('#lg-savefood'))
         ok('serving size prefilled (180 g)', pg.input_value(top('#lg-qty')) == '180')
         ok('180 g laban = 108 kcal', txt(pg, top('#lg-prev .prev-k b')) == '108', txt(pg, top('#lg-prev .prev-k b')))

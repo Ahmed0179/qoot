@@ -1623,12 +1623,15 @@ ${text}`;
     const P = isFinite(pr) ? pr : 0, C = isFinite(c) ? c : 0, F = isFinite(f) ? f : 0, name = offName(p);
     if (!name) return null;
     const sq = num(p.serving_quantity);
-    return { name: name.slice(0, 80), brand: String(p.brands || '').split(',')[0].trim().slice(0, 40), code: String(p.code), amt: 100, unit: 'g', k: round(isFinite(k) ? k : P * 4 + C * 4 + F * 9, 1), p: round(P, 1), f: round(F, 1), c: round(C, 1), serving: sq > 0 && sq < 5000 ? sq : null };
+    return { name: name.slice(0, 80), brand: String(p.brands || '').split(',')[0].trim().replace(/^\w\w:/, '').slice(0, 40), code: String(p.code), amt: 100, unit: 'g', k: round(isFinite(k) ? k : P * 4 + C * 4 + F * 9, 1), p: round(P, 1), f: round(F, 1), c: round(C, 1), serving: sq > 0 && sq < 5000 ? sq : null };
   }
-  async function offQuery(cc, q) {
-    const r = await fetchJSON(`https://${cc}.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=24&fields=${OFF_FIELDS}`);
+  // Not their old search (cgi/search.pl): it turns away many visitors who have no account there
+  async function offQuery(q, where) {
+    const words = (q.toLowerCase().match(/[\p{L}\p{M}\p{N}]+(?:[.'’][\p{L}\p{M}\p{N}]+)*/gu) || []).join(' '); // other signs, and a capital AND or OR, are commands there
+    if (!words) return [];
+    const r = await fetchJSON(`https://search.openfoodfacts.org/search?q=${encodeURIComponent(words + where)}&langs=ar,en&page_size=40&fields=${OFF_FIELDS}`);
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    return ((await r.json()).products || []).map(offToFood).filter(Boolean);
+    return ((await r.json()).hits || []).map(offToFood).filter(Boolean);
   }
   async function offProduct(code) {
     const r = await fetchJSON(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`);
@@ -1656,8 +1659,8 @@ ${text}`;
     if (/^\d{8,14}$/.test(code)) { lookupBarcode(code); return; }
     UI.off = { q, state: 'loading', items: [] }; refreshAdd();
     try {
-      let items = await offQuery('sa', q); // products sold in Saudi Arabia first
-      if (!items.length) items = await offQuery('world', q);
+      let items = await offQuery(q, ' countries:"en:saudi-arabia"'); // products sold in Saudi Arabia first
+      if (!items.length) items = await offQuery(q, '');
       if (UI.off && UI.off.q === q) UI.off = { q, state: 'done', items };
     } catch (e) { if (UI.off && UI.off.q === q) UI.off = { q, state: 'error', items: [] }; }
     refreshAdd();

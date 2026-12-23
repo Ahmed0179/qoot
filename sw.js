@@ -1,14 +1,14 @@
 /* Qoot service worker: keeps the app working offline.
    Change VERSION whenever you change any file listed in ASSETS. */
-const VERSION = 'qoot-3.0.0-dev-mark9';
+const VERSION = 'qoot-3.0.0-dev-mark10';
 // './' only: some hosts (Cloudflare Pages) redirect /index.html there, and a redirected copy can't open a page.
 const ASSETS = [
   './',
-  './css/styles.css?v=3.0.0-dev-mark9',
-  './js/i18n.js?v=3.0.0-dev-mark9',
+  './css/styles.css?v=3.0.0-dev-mark10',
+  './js/i18n.js?v=3.0.0-dev-mark10',
   './js/brand.js?v=3.0.0-dev-mark2',
-  './js/sync.js?v=3.0.0-dev-mark9',
-  './js/app.js?v=3.0.0-dev-mark9',
+  './js/sync.js?v=3.0.0-dev-mark10',
+  './js/app.js?v=3.0.0-dev-mark10',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',

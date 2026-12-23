@@ -3,7 +3,7 @@
 | 2.7.1 suite | In 3.0 | Notes |
 | --- | --- | --- |
 | merge.mjs (16) | merge.mjs (18) | and two about writes whose answers were lost |
-| e2e.py (236) | e2e.py (238) | run on `dist/public` with `QOOT_WWW`; the browser's clock is at midday, except for the night check, which also makes sure that it is night |
+| e2e.py (236) | e2e.py (240) | run on `dist/public` with `QOOT_WWW`; the browser's clock is at midday, except for the night check, which also makes sure that it is night |
 | accounts.py (27) | accounts.py (53) | the Worker instead of server.js; three checks about Altare's proxy became the same checks on an https address |
 | sync.py (30) | sync.py (102) | the Worker instead of server.js; files on disk became rows in D1. M no longer strips versions from stored documents: D1 has none without |
 | pages.py (23) | package.py (25) | with an account; also: no account answer in the offline copy, and what a shared link shows |
