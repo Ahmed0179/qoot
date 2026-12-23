@@ -429,7 +429,7 @@ window.QOOT_I18N = {
       proteinPerKg: 'Protein per kg', fatShare: 'Fat share of calories', invalidProfile: 'Enter an age (13–100), height (100–250 cm) and weight (25–350 kg).',
       calcBasis: 'Basal metabolic rate {bmr} kcal; daily energy need {tdee} kcal.', useTargets: 'Use these numbers', targetsSet: 'Goals updated',
 
-      obTitle: 'Bite by bite, until the moon is full', obBody: 'Type what you ate and it does the maths, save your meals with photos, and set your goals and the day your week starts.',
+      obTitle: 'Bite by bite, until the moon is full', obBody: 'Log what you eat to track calories and macros, save your meals with photos, and set your goals and the day your week starts.',
       steps: 'Steps', stepsUnit: 'steps', stepsLog: 'Log your steps', watchLog: 'Log the watch total', stepsToday: 'Today\u2019s steps',
       stepsNone: 'No steps logged for this day yet.', stepsDone: 'You reached your step goal today 👏', stepsLeft: '{n} steps to go',
       stepsGoal: 'Daily step goal', stepsGoalEdit: 'Edit goal', stepsWeek: 'Steps this week', stepsGoalHint: 'Pick a number that suits your day and raise it gradually. You can change it any time.',

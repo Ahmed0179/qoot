@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), OUT = path.join(ROOT, 'dist/public');
 const FILES = `index.html privacy.html sw.js manifest.webmanifest LICENSE css/styles.css js/app.js js/brand.js js/i18n.js js/sync.js
-icons/apple-touch-icon.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/icon.svg icons/logo-light.svg icons/logo.svg
+icons/apple-touch-icon.png icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/icon.svg icons/logo-light.svg icons/logo.svg icons/share.png
 fonts/handjet-arabic-wght-normal.woff2 fonts/handjet-latin-wght-normal.woff2 fonts/readex-pro-arabic-wght-normal.woff2 fonts/readex-pro-latin-wght-normal.woff2
 fonts/OFL-Handjet.txt fonts/OFL-Readex-Pro.txt`.split(/\s+/);
 

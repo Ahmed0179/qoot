@@ -6,7 +6,7 @@
 | e2e.py (236) | e2e.py (237) | run on `dist/public` with `QOOT_WWW`; the browser's clock is at midday, except for the night check, which also makes sure that it is night |
 | accounts.py (27) | accounts.py (53) | the Worker instead of server.js; three checks about Altare's proxy became the same checks on an https address |
 | sync.py (30) | sync.py (102) | the Worker instead of server.js; files on disk became rows in D1. M no longer strips versions from stored documents: D1 has none without |
-| pages.py (23) | package.py (24) | with an account; also: no account answer in the offline copy |
+| pages.py (23) | package.py (25) | with an account; also: no account answer in the offline copy, and what a shared link shows |
 | server.mjs (128), auth-races.mjs (23), limits.mjs (16) | api.mjs (218) | below |
 
 Checks of server.js that have no meaning on Workers, and what covers the risk now:

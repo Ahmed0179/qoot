@@ -40,6 +40,8 @@ try:
     with sync_playwright() as p:
         prof=str(TMP / 'one'); c=p.chromium.launch_persistent_context(prof,**kw); g=c.pages[0]; watch(g)
         r=g.goto(U); g.wait_for_selector('.auth'); ok('opens on sign-in',g.locator('#ob-start').count()==0 and g.locator('#auth-pw').count()==1)
+        og=dict(g.evaluate("[...document.querySelectorAll('meta[property^=\"og:\"]')].map(m=>[m.getAttribute('property'),m.content])")); im=g.request.get(U+og.get('og:image','').split('/',3)[-1]); b=im.body()
+        ok('shared links have a title, a text and a 1200x630 picture',og.get('og:title') and og.get('og:description')==g.get_attribute('meta[name=description]','content') and im.status==200 and b[:4]==b'\x89PNG' and (int.from_bytes(b[16:20],'big'),int.from_bytes(b[20:24],'big'))==(1200,630),(og,im.status))
         h=r.all_headers(); ok('policy header applied','sha256-' in h.get('content-security-policy',''),h)
         reg=g.evaluate("navigator.serviceWorker.ready.then(r=>[r.scope,r.active.state])"); g.wait_for_timeout(1500); keys=g.evaluate("caches.keys()"); n=g.evaluate("caches.open('%s').then(c=>c.keys()).then(k=>k.length)"%keys[0]) if keys else 0
         ok('service worker active, one cache with its own name',reg[0]==U and len(keys)==1 and "const VERSION = '%s';"%keys[0] in g.request.get(U+'sw.js').text() and n>=15,(reg,keys,n)); print('   ',reg,keys,n)

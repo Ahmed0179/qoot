@@ -1,6 +1,6 @@
 # Qoot 3.0 on Cloudflare Workers and D1
 
-Status: `3.0.0-dev`. A trial version is online since 2026-12-22 at https://qoot.qoot-app.workers.dev (free plan, D1 database `qoot` in Western Europe). The Firebase key and the Google Client ID are set there. No automated check signs in online: accounts, sync and reset emails are tested against local stand-ins only.
+Status: `3.0.0-dev`. A trial version is online since 2026-12-22 at https://qoot.qoot-app.workers.dev (free plan, D1 database `qoot` in Western Europe). The Firebase key and the Google Client ID are set there. No automated check signs in online: accounts, sync and reset emails are tested against local stand-ins. The owner tried sign-up, sign-in, Google, the reset email and account deletion on the live site on 2026-12-23, and all worked.
 
 ## Architecture
 
@@ -150,7 +150,7 @@ Local workerd does not apply the 10 ms CPU limit.
 6. `npx wrangler d1 migrations apply qoot --remote`
 7. `npx wrangler secret put FIREBASE_API_KEY` (Firebase > Project settings > Web API key). Do not restrict the key by web address: the Worker calls it, not a page. Restrict it to the Identity Toolkit API.
    The key is not a secret in practice: every reset email carries it in its link, and with it anyone can call Firebase directly, past the Worker's limits. That is how Firebase is meant to work, but it makes two settings matter: email enumeration protection stays on (step 2), and the key opens no other API.
-8. `npm run build`, then `npx wrangler deploy`
+8. On another address: put it in the `og:url` and `og:image` lines of `index.html`. Then `npm run build` and `npx wrangler deploy`.
 9. Check with a throwaway account: sign-up, sign-in on two devices, a save, a real reset email, Google, deleting the account. Then look at CPU time.
 
 ## Backup and recovery

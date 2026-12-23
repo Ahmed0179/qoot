@@ -140,7 +140,7 @@ src/firebase.js           كلمات المرور ورسائل الاستعاد�
 migrations/               جداول D1
 dev/                      تشغيل محلي ببدائل لـ D1 وFirebase، وقياس الاستهلاك
 tools/make_logo.py        يعيد بناء الشعار والأيقونات من خط Handjet
-tools/screenshots.py      يلتقط صور هذا الملف
+tools/screenshots.py      يلتقط صور هذا الملف وصورة معاينة الرابط
 tests/e2e.py              اختبار آلي في المتصفح (Playwright)
 tests/api.mjs             اختبار الواجهة والحماية والطلبات المتزامنة (node tests/api.mjs)
 tests/merge.mjs           اختبار قواعد الدمج على آلاف السيناريوهات العشوائية

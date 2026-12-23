@@ -459,8 +459,8 @@ def F5(b):  # a read sees the old revision while another tab's PUT is still in f
     t.end()  # never deliver the successful response
     ok('F5. original PUT committed after the read', response.status == 200 and names(a) == ['base', 'ghost'])
     a.remove('ghost')
+    for retry in retries: retry.abort()  # before unroute, which would let them through
     a.p.unroute('**/api/data/**')
-    for retry in retries: retry.abort()
     a.reload()
     ok('F5. surviving tab propagates deletion after the lost answer', a.names() == names(a) == ['base'] and not a.conflicts(), (a.names(), names(a), a.conflicts()))
     a.end()
