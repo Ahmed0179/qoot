@@ -1,13 +1,14 @@
 /* Qoot service worker: keeps the app working offline.
    Change VERSION whenever you change any file listed in ASSETS. */
-const VERSION = 'qoot-2.7.0';
+const VERSION = 'qoot-3.0.0-dev-mark7';
+// './' only: some hosts (Cloudflare Pages) redirect /index.html there, and a redirected copy can't open a page.
 const ASSETS = [
   './',
-  './index.html',
-  './css/styles.css?v=2.7.0',
-  './js/i18n.js?v=2.7.0',
-  './js/brand.js?v=2.7.0',
-  './js/app.js?v=2.7.0',
+  './css/styles.css?v=3.0.0-dev-mark7',
+  './js/i18n.js?v=3.0.0-dev-mark7',
+  './js/brand.js?v=3.0.0-dev-mark2',
+  './js/sync.js?v=3.0.0-dev-mark7',
+  './js/app.js?v=3.0.0-dev-mark7',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -42,7 +43,7 @@ self.addEventListener('fetch', event => {
     const hit = await cache.match(req, { ignoreSearch: true });
     const net = fetch(req)
       .then(res => { if (res && res.ok && !(req.mode === 'navigate' && url.search)) cache.put(req, res.clone()); return res; }) // addresses like ?reset=… are never kept
-      .catch(() => hit || (req.mode === 'navigate' ? cache.match('./index.html') : Response.error()));
+      .catch(() => hit || (req.mode === 'navigate' ? cache.match('./') : Response.error()));
     return hit || net;
   }));
 });

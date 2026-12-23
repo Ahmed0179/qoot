@@ -3,10 +3,10 @@
   'use strict';
 
   /* ================= Config ================= */
-  const VERSION = '2.7.0';
+  const VERSION = '3.0.0-dev';
   // Set to your repository URL (e.g. 'https://github.com/you/qoot') to show a link in Settings.
   const REPO_URL = 'https://github.com/Ahmed0179/qoot';
-  const STORE_KEY = 'qoot:v1';
+  const STORE_KEY = 'qoot:v1', SYNC = window.QOOT_SYNC;
   const TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
   const MACROS = ['p', 'f', 'c']; // protein, fat, carbs
   const MNAME = { k: 'calories', p: 'protein', f: 'fat', c: 'carbs' };
@@ -150,8 +150,12 @@
       goals: { k: 2110, p: 150, f: 70, c: 220, water: 3000, steps: 8000 },
       profile: { sex: 'male', age: 30, height: 170, weight: 75, activity: 1.55, goal: 'maintain', rate: 0.5 },
       foods: [], meals: [], days: {}, weeks: {},
+      conflicts: [], // versions set aside when two devices changed the same thing (see js/sync.js)
     };
   }
+  // A record without an id gets one from its content, so every device gives it the same one.
+  const idFor = (x, i) => 'x' + SYNC.print(x) + (i ? i.toString(36) : '');
+  const withIds = a => a.map((x, i) => (x.id ? x : Object.assign({ id: idFor(x, i) }, x)));
   function migrate(d) {
     const o = Object.assign(defaultState(), d);
     o.settings = Object.assign(defaultState().settings, d.settings || {});
@@ -164,16 +168,17 @@
     o.goals = Object.assign(defaultState().goals, d.goals || {});
     o.profile = Object.assign(defaultState().profile, d.profile || {});
     if (!Array.isArray(o.settings.restDays)) o.settings.restDays = [];
-    ['foods', 'meals'].forEach(k => { if (!Array.isArray(o[k])) o[k] = []; });
+    ['foods', 'meals', 'conflicts'].forEach(k => { o[k] = Array.isArray(o[k]) ? withIds(o[k].filter(x => x && typeof x === 'object')) : []; });
+    delete o._sync;
     if (!o.weeks || typeof o.weeks !== 'object') o.weeks = {};
     if (!o.days || typeof o.days !== 'object' || Array.isArray(o.days)) o.days = {};
     for (const k of Object.keys(o.days)) {
       const x = o.days[k] || {};
       o.days[k] = {
-        log: Array.isArray(x.log) ? x.log.filter(e => e && e.per && isFinite(e.qty)) : [],
-        water: Array.isArray(x.water) ? x.water.filter(w => w && isFinite(w.ml)) : [],
-        workouts: Array.isArray(x.workouts) ? x.workouts.map(w => normWorkout(w, k)).filter(Boolean) :
-          (+x.steps > 0 ? [{ id: uid(), type: 'other', mins: null, kcal: round(+x.steps * 0.04), t: parseKey(k).getTime() + 12 * 3600000, legacy: true }] : []),
+        log: Array.isArray(x.log) ? withIds(x.log.filter(e => e && e.per && isFinite(e.qty))) : [],
+        water: Array.isArray(x.water) ? withIds(x.water.filter(w => w && isFinite(w.ml))) : [],
+        workouts: Array.isArray(x.workouts) ? x.workouts.map((w, i) => normWorkout(w && !w.id ? Object.assign({ id: idFor(w, i) }, w) : w, k)).filter(Boolean) :
+          (+x.steps > 0 ? [{ id: 'steps' + k, type: 'other', mins: null, kcal: round(+x.steps * 0.04), t: parseKey(k).getTime() + 12 * 3600000, legacy: true }] : []),
         weight: +x.weight > 0 ? +x.weight : null,
         burn: +x.burn > 0 ? Math.round(+x.burn) : null, // the day's total burn from the watch
         // The day's steps, typed in from a watch or phone. (Version 1's steps were turned into a workout above.)
@@ -210,8 +215,8 @@
     if (w.legacy) o.legacy = true;
     if (o.type === 'gym') {
       o.day = SPLIT.includes(w.day) ? w.day : null;
-      o.ex = (Array.isArray(w.ex) ? w.ex : []).filter(e => e && MUSCLES[e.g]).map(e => ({
-        id: String(e.id || uid()), g: e.g, p: MUSCLES[e.g].includes(e.p) ? e.p : MUSCLES[e.g][0], eq: EQUIP.includes(e.eq) ? e.eq : null,
+      o.ex = (Array.isArray(w.ex) ? w.ex : []).filter(e => e && MUSCLES[e.g]).map((e, i) => ({
+        id: String(e.id || idFor(e, i)), g: e.g, p: MUSCLES[e.g].includes(e.p) ? e.p : MUSCLES[e.g][0], eq: EQUIP.includes(e.eq) ? e.eq : null,
         name: e.name ? String(e.name).slice(0, 40) : null,
         sets: (Array.isArray(e.sets) ? e.sets : []).map(s => ({ w: num(s && s.w) > 0 ? round(num(s.w), 2) : null, r: num(s && s.r) > 0 ? Math.round(num(s.r)) : null })).filter(s => s.w || s.r),
       })).filter(e => e.sets.length);
@@ -223,27 +228,76 @@
   const RESCUE_KEY = STORE_KEY + ':rescue';
   function load() {
     let raw = null;
-    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { return null; }
+    try { raw = disk.first = localStorage.getItem(STORE_KEY); } catch (e) { return null; }
     if (!raw) return null;
-    try { return migrate(JSON.parse(raw)); } catch (e) {
+    try { const d = JSON.parse(raw), s = migrate(d); disk.took(raw, d); return s; } catch (e) {
       try { localStorage.setItem(RESCUE_KEY, raw); } catch (e2) { /* nowhere to keep it */ }
       console.warn('Qoot: saved data could not be read; a copy was kept as', RESCUE_KEY, e);
       return null;
     }
   }
-  let storageWarned = false;
   let saveTimer = 0;
   function save() {
     clearTimeout(saveTimer); saveTimer = 0;
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { if (!storageWarned) { storageWarned = true; toast(t('storageWarn')); } }
+    disk.write();
     cloudNote();
   }
+  // What this browser keeps, in one value so its parts always match: the data, `rec` (what the account had
+  // when last seen, see "A copy in your account") and which tabs' writes it already includes. Another tab may
+  // have saved since this one last did; its changes are merged in before writing, never written over.
+  const disk = {
+    tab: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), n: 0, seen: {}, raw: null, first: null, at: null, rec: null, news: false, extra: false, full: false,
+    pack() {
+      const w = [this.tab, ++this.n]; delete this.seen[this.tab]; this.seen[this.tab] = this.n;
+      const tabs = Object.keys(this.seen); if (tabs.length > 40) tabs.slice(0, tabs.length - 40).forEach(k => delete this.seen[k]);
+      return JSON.stringify(Object.assign({}, S, { _sync: { w, seen: this.seen, rec: this.rec } }));
+    },
+    took(raw, d) { const y = (d && d._sync) || {}; this.raw = raw; this.at = y.w || null; Object.assign(this.seen, y.seen); this.rec = y.rec || null; },
+    // Data came to this browser from another tab after this one opened empty: this one has to start again with it.
+    unseen() { try { const now = localStorage.getItem(STORE_KEY); return !!now && !this.raw && now !== this.first && !real(); } catch (e) { return false; } },
+    refresh() {
+      let now;
+      try { now = localStorage.getItem(STORE_KEY); } catch (e) { return true; }
+      if (!now || !this.raw || now === this.raw) return true;
+      if (!this.absorb(now)) return false;
+      if (this.news) { if (sheets.length) CL.renderLater = true; else render(); }
+      return true;
+    },
+    write() {
+      try {
+        if (this.unseen()) { location.reload(); return; }
+        const now = localStorage.getItem(STORE_KEY);
+        if (now && now !== this.raw && (this.raw || now !== this.first) && !this.absorb(now)) return;
+        const raw = this.pack(); localStorage.setItem(STORE_KEY, raw); this.raw = raw; this.at = [this.tab, this.n];
+        if (this.full) { this.full = false; storePaint(); }
+      } catch (e) { if (!this.full) { toast(t('storageWarn')); this.full = true; storePaint(); } }
+    },
+    // Another tab's save. True when it was merged in; false when that tab moved to another account or the
+    // tour, and this one has to start again.
+    absorb(raw) {
+      let d; try { d = JSON.parse(raw); } catch (e) { return true; }
+      const y = d._sync || {}, theirs = y.rec || null;
+      if (!!d.demo !== !!S.demo || (this.rec && this.rec.uid) !== (theirs && theirs.uid)) {
+        if (real() && pendingDocs().length) holdFor(this.rec && this.rec.uid);
+        location.reload(); return false;
+      }
+      const sawMine = !!this.at && (y.seen || {})[this.at[0]] >= this.at[1], mine = chunksOf(S), other = chunksOf(migrate(d)), was = sawMine ? chunksOf(migrate(JSON.parse(this.raw))) : null;
+      let changed = false; const ids = [...new Set([...Object.keys(mine), ...Object.keys(other)])];
+      for (const id of ids) if (mergeDoc(id, was ? SYNC.index(SYNC.split(id, was[id])) : null, SYNC.split(id, other[id])).changed) changed = true;
+      const now = chunksOf(S); this.news = changed; // something for this tab to show…
+      this.extra = [...new Set([...ids, ...Object.keys(now)])].some(id => !SYNC.sameIndex(SYNC.index(SYNC.split(id, now[id])), SYNC.index(SYNC.split(id, other[id])))); // …and something the other tab lacks
+      if (this.rec && theirs) for (const id of Object.keys(theirs.docs)) { const a = this.rec.docs[id], b = theirs.docs[id]; if (!a || revNo(b.r) > revNo(a.r)) this.rec.docs[id] = b; else if (b.sent && b.r === a.r) a.sent = SYNC.remember(a.sent, b.sent); }
+      for (const k of Object.keys(y.seen || {})) this.seen[k] = Math.max(this.seen[k] || 0, y.seen[k]);
+      this.raw = raw; this.at = y.w || null;
+      return true;
+    },
+  };
   // The copy in your Claude account (see "A copy in your Claude account" below).
   // state: none (not on the Claude link) · wait (connecting) · on (saving there) · local (this browser only) · fail (retrying)
   // On the Qoot server (not the Claude link, not the single-file build): accounts, and data kept per account.
   const ON_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
   const SERVER = !PREVIEW && !SINGLE && !ON_CLAUDE && /^https?:$/.test(location.protocol);
-  const CL = { state: ON_CLAUDE || SERVER ? 'wait' : 'none', why: '', col: null, uid: null, rec: null, sent: {}, boot: null, merged: false, busy: false, timer: 0, retry: 0, last: 0, hiddenAt: 0 };
+  const CL = { state: ON_CLAUDE || SERVER ? 'wait' : 'none', why: '', col: null, uid: null, get rec() { return disk.rec; }, set rec(r) { disk.rec = r; }, merged: false, load: false, late: false, got: null, busy: null, again: false, wipeAll: null, later: false, skip: new Set(), tries: 0, timer: 0, retry: 0, last: 0, readAt: 0 };
   // For typing set by set: saves a moment after the last key, and at once if the page is hidden.
   const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); };
   const flushSave = () => { if (saveTimer) save(); };
@@ -306,6 +360,7 @@
     });
   }
   async function setPhoto(id, data) { PHOTOS.set(id, data); await makeThumb(id, data); }
+  let photosIn = false; // until then, only the data says there may be some
   async function loadPhotos() {
     try {
       const db = await idbOpen();
@@ -316,6 +371,7 @@
       });
       await Promise.all(all.map(([k, v]) => setPhoto(k, v)));
     } catch (e) { /* photos stay in memory only */ }
+    photosIn = true;
     if (PHOTOS.size && !sheets.length) render();
   }
   async function putPhoto(data) {
@@ -329,12 +385,15 @@
     const used = new Set();
     S.meals.forEach(m => m.photo && used.add(m.photo));
     Object.values(S.days).forEach(d => d.log.forEach(e => e.photo && used.add(e.photo)));
+    const aside = JSON.stringify(S.conflicts) + (localStorage.getItem(HELD_KEY) || '') + (localStorage.getItem(ASIDE_KEY) || ''); // versions and accounts set aside still need theirs
     for (const k of [...PHOTOS.keys()]) {
-      if (used.has(k)) continue;
+      if (used.has(k) || aside.includes(k)) continue;
       PHOTOS.delete(k); THUMBS.delete(k);
       try { await idbDo('readwrite', st => st.delete(k)); } catch (e) { /* ignore */ }
     }
   }
+  // The photos of the data shown: another person's, set aside with their unsent changes, are not among them.
+  const myPhotos = () => { const s = JSON.stringify(S); return [...PHOTOS].filter(([k]) => s.includes(k)); };
   const photoSrc = id => (id && PHOTOS.get(id)) || null;
   const thumbSrc = id => (id && (THUMBS.get(id) || PHOTOS.get(id))) || null;
   // Square-crops and shrinks a picked image so it stays small on the device.
@@ -615,7 +674,7 @@
     document.documentElement.lang = lang();
     document.documentElement.dir = I18N[lang()].dir;
     if (UI.tab === 'workout' && !tracksActivity()) UI.tab = 'home';
-    appEl.innerHTML = needAuth() ? viewAuth() : S.onboarded ? `<main class="view view-${UI.tab}" id="view">${VIEWS[UI.tab]()}</main>${nav()}` : UI.obStep === 2 ? viewTrackSetup() : viewOnboarding();
+    appEl.innerHTML = needAuth() ? viewAuth() : S.onboarded ? `<main class="view view-${UI.tab}" id="view">${VIEWS[UI.tab]()}</main>${nav()}` : CL.load ? viewLoading() : UI.obStep === 2 ? viewTrackSetup() : viewOnboarding();
     afterRender();
   }
   function nav() {
@@ -627,8 +686,15 @@
   }
   // Qoot is still a beta site: a small tag beside the name, and a note (with the source code link) where people sign in and in Settings.
   const betaTag = () => `<span class="beta-tag">${T('beta')}</span>`;
-  const betaNote = () => `<p class="fine center beta-note">${T('betaNote')}${REPO_URL ? ` <a href="${esc(REPO_URL)}" target="_blank" rel="noopener" dir="ltr">${esc(REPO_URL.replace(/^https?:\/\//, ''))}</a>` : ''}</p>`;
-  const topbar = (end = '') => `<header class="top"><div class="brand">${wordmark()}${betaTag()}</div>${end}</header>`;
+  const betaNote = () => `<p class="fine center beta-note">${T('betaNote')}${REPO_URL ? ` <a href="${esc(REPO_URL)}" target="_blank" rel="noopener" dir="ltr">${esc(REPO_URL.replace(/^https?:\/\//, ''))}</a>` : ''}</p>${SERVER ? `<p class="fine center"><a href="privacy.html" target="_blank" rel="noopener">${T('privacy')}</a></p>` : ''}`;
+  const topbar = (end = '') => `<header class="top"><div class="brand">${wordmark()}${betaTag()}</div>${end}</header>${storeBar()}${CL.late ? `<p class="fine center" role="status">${T('loadLate')}</p>` : ''}`;
+  // Shown on every tab for as long as saving on this device fails.
+  const storeBar = () => (disk.full ? `<div class="demo-bar backup-bar" id="store-bar"><span>${T('storageBar')}</span><button type="button" class="btn sm" data-act="exportFile">${T('backupNow')}</button></div>` : '');
+  function storePaint() { // in place: many saves draw nothing, and someone may be typing
+    const bar = document.getElementById('store-bar'), top = appEl.querySelector('.top');
+    if (bar) bar.remove();
+    if (top) top.insertAdjacentHTML('afterend', storeBar());
+  }
   const dateChip = () => `<label class="date-chip"><b>${esc(relDay(UI.date))}</b><small>${esc(fmtDate(UI.date))}</small><input type="date" id="date-input" value="${UI.date}" data-ch="dateInput" aria-label="${T('pickDate')}"></label>`;
   const dateNav = () => `<div class="dnav"><button type="button" class="icon-btn" data-act="day" data-d="-1" aria-label="${T('prevDay')}">${spr('chevStart')}</button>${dateChip()}<button type="button" class="icon-btn" data-act="day" data-d="1" aria-label="${T('nextDay')}">${spr('chevEnd')}</button></div>`;
   const typeChips = (cur, act, allowNone) => `<div class="chips" role="radiogroup" aria-label="${T('mealType')}">${TYPES.map(ty =>
@@ -649,7 +715,7 @@
   function viewHome() {
     const k = UI.date, tot = dayTotals(k), g = goals(), burned = burnedOf(k);
     const demo = S.demo ? `<div class="demo-bar"><span>${T('demoBanner')}</span><button type="button" class="btn sm" data-act="endDemo">${T('demoStart')}</button></div>` : '';
-    return `${topbar(dateChip())}${installBar()}${demo}${backupBar()}${weekStrip()}${heroCard(tot, g, burned, k)}${tiles(k, g, burned)}${eodButton(k)}${mealsSection(k)}
+    return `${topbar(dateChip())}${installBar()}${demo}${backupBar()}${conflictBar()}${weekStrip()}${heroCard(tot, g, burned, k)}${tiles(k, g, burned)}${eodButton(k)}${mealsSection(k)}
       ${dayGet(k).log.length ? `<button type="button" class="fab" id="fab" data-act="openAdd" aria-label="${T('addMeal')}">${spr('plus')}</button>` : ''}`;
   }
   function weekStrip() {
@@ -1204,7 +1270,14 @@
         <button type="button" class="btn" id="import-btn" data-act="importData">${spr('upload')}<span>${T('importData')}</span></button>
         <button type="button" class="btn danger" id="reset-btn" data-act="reset">${spr('trash')}<span>${T('reset')}</span></button></div></section>
       <section class="card about">${nightScene()}<div class="about-logo">${wordmark('wm-big')}</div><p>${T('aboutBody')}</p><p class="fine">${T('disclaimer')}</p>${betaNote()}
-        <p class="fine">${T('version', { v: VERSION })}${REPO_URL ? `${esc(t('sep'))}<a href="${esc(REPO_URL)}" target="_blank" rel="noopener">${T('sourceCode')}</a>` : ''}</p></section></div>`;
+        <p class="fine">${T('version', { v: VERSION })}${REPO_URL ? `${esc(t('sep'))}<a href="${esc(REPO_URL)}" target="_blank" rel="noopener">${T('sourceCode')}</a>` : ''}</p></section>${deleteAccountRow()}</div>`;
+  }
+  // Signed in on a device without the account's data: until it's known what is there, no setup as if it were empty.
+  function viewLoading() {
+    const bad = CL.state === 'fail';
+    return `<main class="onboard" id="acct-load"><div class="ob-head"><div class="brand">${wordmark('wm-hero')}${betaTag()}</div></div>${nightScene()}
+      <h1 class="ob-t">${T(bad ? 'loadFailed' : 'loadTitle')}</h1><p class="lede" role="status">${T(bad ? 'loadFailedBody' : 'loadBody')}</p><p class="fine center" id="load-n"></p>
+      <div class="ob-acts">${bad ? `<button type="button" class="btn primary big" data-act="loadAgain">${T('loadAgain')}</button>` : ''}<button type="button" class="btn big" data-act="loadSkip">${T('loadSkip')}</button></div></main>`;
   }
   function viewOnboarding() {
     return `<main class="onboard"><div class="ob-head"><div class="brand">${wordmark('wm-hero')}${betaTag()}</div>${seg('lang', Object.keys(I18N).map(k => [k, I18N[k].label]), lang())}</div>
@@ -1221,6 +1294,7 @@
   const sheets = [];
   const reduceMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function openSheet(renderFn, opts = {}) {
+    if (['confirm', 'pw', 'delacct'].includes(opts.kind)) toastOff(); // it would cover the question, or the field
     const layer = document.createElement('div');
     layer.className = 'layer';
     layer.innerHTML = `<div class="backdrop" data-act="closeSheet"></div><section class="sheet${opts.cls ? ' ' + opts.cls : ''}" role="dialog" aria-modal="true" tabindex="-1"></section>`;
@@ -1246,6 +1320,7 @@
     const target = s.prev && s.prev.isConnected ? s.prev : top ? top.layer.querySelector('.sheet') : null;
     if (target && target.focus) target.focus({ preventScroll: true });
     if (CL.renderLater && !sheets.length) { CL.renderLater = false; render(); }
+    if (CL.later && !sheets.length) setTimeout(syncLater, 0);
   }
   function closeAll() { while (sheets.length) closeSheet(); }
   function refreshSheet(s = sheets[sheets.length - 1]) {
@@ -1260,12 +1335,12 @@
     sheets.forEach((s, i) => { s.layer.inert = i < sheets.length - 1; });
   }
   let confirmYes = null;
-  function confirmBox({ title, body, ok }) {
+  function confirmBox({ title, body, ok, more = '' }) {
     return new Promise(res => {
       let answered = false;
       confirmYes = () => { answered = true; closeSheet(); };
-      openSheet(() => `<div class="confirm"><h2>${esc(title)}</h2><p>${esc(body)}</p><div class="sh-actions"><button type="button" class="btn grow" data-act="confirmNo">${T('cancel')}</button><button type="button" class="btn danger-fill grow" id="confirm-yes" data-act="confirmYes">${esc(ok)}</button></div></div>`,
-        { kind: 'confirm', cls: 'small', onClose: () => res(answered), onMount: l => l.querySelector('#confirm-yes').focus() });
+      openSheet(() => `<div class="confirm"><h2>${esc(title)}</h2><p>${esc(body)}</p>${more}<div class="sh-actions"><button type="button" class="btn grow" data-act="confirmNo">${T('cancel')}</button><button type="button" class="btn danger-fill grow" id="confirm-yes" data-act="confirmYes">${esc(ok)}</button></div></div>`,
+        { kind: 'confirm', cls: 'small', onClose: () => res(answered), onMount: l => l.querySelector('[data-act=confirmNo]').focus() });
     });
   }
   // Shared pieces
@@ -2008,8 +2083,8 @@ ${text}`;
       if (!d || typeof d !== 'object' || !d.settings || !d.days) throw new Error('bad');
       const photos = d.photos && typeof d.photos === 'object' ? d.photos : {};
       delete d.photos;
-      const keepAI = S.settings.ai;
-      S = migrate(d); S.onboarded = true;
+      const keepAI = S.settings.ai, tour = S.demo;
+      S = migrate(d); S.onboarded = true; S.demo = !!(tour && S.demo); // a backup made during the tour is no tour here
       if (!S.settings.ai.key && keepAI) S.settings.ai = keepAI; // backups never carry the AI key
       save();
       for (const [k, v] of Object.entries(photos)) {
@@ -2020,7 +2095,7 @@ ${text}`;
       closeAll(); UI.tab = 'home'; UI.date = todayKey(); render(); toast(t('importDone'));
     } catch (e) { const el = document.getElementById('imp-err'); if (el) el.textContent = t('importBad'); }
   }
-  const backupJSON = () => { const o = clone(S); o.settings.ai = Object.assign({}, o.settings.ai, { key: '' }); o.photos = Object.fromEntries(PHOTOS); return JSON.stringify(o); };
+  const backupJSON = () => { const o = clone(S); o.settings.ai = Object.assign({}, o.settings.ai, { key: '' }); o.photos = Object.fromEntries(myPhotos()); return JSON.stringify(o); };
   const BACKUP_KEY = 'qoot:lastBackup'; // the last backup, or the last "later": the nudge waits a week after either
   const backedUp = () => { try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch (e) { /* ignore */ } };
   const lastBackup = () => { try { return +localStorage.getItem(BACKUP_KEY) || 0; } catch (e) { return 0; } };
@@ -2042,28 +2117,91 @@ ${text}`;
     const meta = {};
     for (const k of Object.keys(s)) if (k !== 'days' && k !== 'foods' && k !== 'meals') meta[k] = s[k];
     meta.settings = Object.assign({}, s.settings, { ai: Object.assign({}, s.settings.ai, { key: '' }) });
-    const out = { meta, foods: { items: s.foods }, meals: { items: s.meals } };
+    delete meta.conflicts; delete meta._sync;
+    const out = { meta, foods: { items: s.foods }, meals: { items: s.meals }, conflicts: { items: s.conflicts || [] } };
     for (const k of Object.keys(s.days).sort()) { const id = chunkId(k); (out[id] = out[id] || { days: {} }).days[k] = s.days[k]; }
     return out;
   }
   function fromChunks(ch) {
     const s = Object.assign({}, ch.meta || {});
-    s.foods = (ch.foods && ch.foods.items) || []; s.meals = (ch.meals && ch.meals.items) || []; s.days = {};
+    s.foods = (ch.foods && ch.foods.items) || []; s.meals = (ch.meals && ch.meals.items) || []; s.conflicts = (ch.conflicts && ch.conflicts.items) || []; s.days = {};
     for (const id of Object.keys(ch)) if (isDayChunk(id) && ch[id] && ch[id].days) Object.assign(s.days, ch[id].days);
     return s;
   }
-  const jsonOf = ch => { const o = {}; for (const id of Object.keys(ch)) o[id] = JSON.stringify(ch[id]); return o; };
-  function recLoad(uid) {
-    try { const r = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); if (r && r.uid === uid) return { uid, base: r.base || {}, dirty: new Set(r.dirty || []), wipe: !!r.wipe, fresh: !!r.fresh }; } catch (e) { /* start over */ }
-    return { uid, base: {}, dirty: new Set(), wipe: false, fresh: true };
+  // `rec`, kept with the data, is what the account had when last seen: for each document its version `r` and an
+  // index of its units. Whatever differs from it is waiting to be sent, so nothing has to be remembered
+  // separately and nothing is forgotten when the app is closed, offline or halfway through.
+  const recLoad = uid => {
+    if (CL.rec && CL.rec.uid === uid) return CL.rec;
+    const rec = { uid, docs: {}, wipe: false };
+    // From 2.7.0: which documents were waiting, and when each was last sent (no index of what was in it).
+    let old = null; try { old = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); } catch (e) { /* start over */ }
+    if (old && old.uid === uid && real()) {
+      const now = chunksOf(S);
+      for (const id of Object.keys(old.base || {})) rec.docs[id] = { r: null, u: old.base[id], ix: (old.dirty || []).includes(id) ? null : SYNC.index(SYNC.split(id, now[id])) };
+      rec.wipe = !!old.wipe;
+    }
+    return rec;
+  };
+  const revNo = r => parseInt(r, 10) || 0;
+  const IX = new Map(); // indexes by document text: most documents don't change between saves
+  function indexOf(id, ch) {
+    const json = JSON.stringify(ch || null), had = IX.get(id); if (had && had.json === json) return had.ix;
+    const ix = SYNC.index(SYNC.split(id, ch)); IX.set(id, { json, ix }); return ix;
   }
-  const recSave = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify({ uid: CL.rec.uid, base: CL.rec.base, dirty: [...CL.rec.dirty], wipe: CL.rec.wipe, fresh: CL.rec.fresh })); } catch (e) { /* ignore */ } };
+  // An unanswered write can have changed the account even when a subsequent deletion
+  // puts the local index back exactly where it started.
+  function pendingDocs() {
+    const rec = CL.rec; if (!rec || !real()) return [];
+    const now = chunksOf(S);
+    return [...new Set([...Object.keys(now), ...Object.keys(rec.docs)])].filter(id => {
+      const d = rec.docs[id];
+      if (!d) return Object.keys(indexOf(id, now[id])).length > 0 || id === 'foods' || id === 'meals';
+      return !!d.sent || !d.ix || !SYNC.sameIndex(indexOf(id, now[id]), d.ix);
+    });
+  }
+  // Something here that the account lacks: changes, or that all was erased.
+  const unsent = () => (CL.rec ? CL.rec.wipe || pendingDocs().length > 0 : real());
+  // A document as this version of the app would hold it, so an older shape isn't taken for a change.
+  const canon = (id, data) => chunksOf(migrate(fromChunks({ [id]: data })))[id];
+  // Merges another version of a document into S, in place: open forms keep pointing at the same records.
+  function mergeDoc(id, base, theirs) {
+    const mine = SYNC.split(id, chunksOf(S)[id]), m = SYNC.merge(id, base, mine, theirs);
+    m.conflicts = clone(m.conflicts); // copies: putUnits changes the records in place
+    const changed = !SYNC.sameIndex(SYNC.index(m.units), SYNC.index(mine)); if (changed) putUnits(id, mine, m.units);
+    for (const c of m.conflicts) {
+      const e = { doc: id, path: c.path, mine: c.mine }; e.id = 'c' + SYNC.print([e, c.mine == null ? c.kept : 0]); // the same conflict met twice is one
+      if (!S.conflicts.some(x => x.id === e.id)) S.conflicts.push(e);
+    }
+    return { changed: changed || m.conflicts.length > 0, conflicts: m.conflicts.length };
+  }
+  function putUnits(id, was, units) {
+    const fill = (o, v) => { for (const k of Object.keys(o)) if (!(k in v)) delete o[k]; return Object.assign(o, clone(v)); };
+    const list = (arr, at) => { // keeps the order and the objects already there
+      const want = Object.keys(units).filter(k => k.startsWith(at)), here = new Map(arr.map(x => [at + x.id, x]));
+      const full = k => (at === 'i/' ? Object.assign({}, units[k], units['n/' + k.slice(2)] || (id === 'meals' ? { used: 0, last: 0 } : null)) : units[k]);
+      arr.splice(0, arr.length, ...want.map(k => (here.has(k) && units[k] === was[k] && !(id !== 'conflicts' && at === 'i/') ? here.get(k) : fill(here.get(k) || {}, full(k)))));
+    };
+    if (id === 'meta') {
+      const def = defaultState();
+      for (const k of new Set([...Object.keys(was), ...Object.keys(units)])) {
+        const i = k.indexOf('/'), g = k.slice(0, i), f = k.slice(i + 1), box = g === 'x' ? S : S[g], d = g === 'x' ? def[f] : def[g][f];
+        if (k in units) box[f] = k === 'settings/ai' ? Object.assign({}, units[k], { key: S.settings.ai.key }) : clone(units[k]); else if (k === 'settings/lang') continue; /* all erased: the language stays */ else if (d !== undefined) box[f] = d; else delete box[f];
+      }
+    } else if (id[0] === 'd') {
+      const days = new Set([...Object.keys(was), ...Object.keys(units)].map(k => k.slice(0, 10)));
+      for (const k of days) {
+        const d = dayGet(k, true); SYNC.LISTS.forEach(f => list(d[f] = d[f] || [], k + '/' + f + '/'));
+        for (const p of new Set([...Object.keys(was), ...Object.keys(units)])) if (p.startsWith(k) && p.indexOf('/', 11) < 0) d[p.slice(11)] = p in units ? units[p] : null;
+      }
+    } else list(S[id], 'i/');
+  }
   // Everything in the account, as the store confirms it (not a copy cached from an earlier visit).
   function readAll() {
     return new Promise((res, rej) => {
       let done = false, unsub = null;
       const fin = (f, v) => { if (done) return; done = true; clearTimeout(tm); if (unsub) unsub(); f(v); };
-      const tm = setTimeout(() => fin(rej, { code: 'timeout' }), 15000);
+      const tm = SERVER ? 0 : setTimeout(() => fin(rej, { code: 'timeout' }), 15000); // from the server it comes in parts, each with a limit of its own
       try { unsub = CL.col.onSnapshot(s => { if (!s.metadata || !s.metadata.fromCache) fin(res, s); }, e => fin(rej, e)); } catch (e) { fin(rej, e); }
       if (done && unsub) unsub();
     });
@@ -2071,7 +2209,6 @@ ${text}`;
   async function cloudStart() {
     if (CL.state === 'none') return;
     if (SERVER) return serverStart();
-    CL.boot = real() ? jsonOf(chunksOf(S)) : {};
     window.claude.use('downloads').then(d => { DL = d || null; }).catch(() => { DL = null; });
     let db = null, uid = null;
     try {
@@ -2085,152 +2222,265 @@ ${text}`;
   }
   // Read the account, merge it with this browser, then send what this browser has that the account lacks.
   async function cloudSync() {
-    let snap;
-    try { snap = await readAll(); } catch (e) { cloudFail(e); return; }
+    const col = CL.col, rec = CL.rec, moved = () => CL.rec !== rec || !CL.uid; let snap, at, sentAt; // moved: someone else signed in meanwhile
+    const read = () => {
+      at = {}; sentAt = {};
+      for (const [id, d] of Object.entries(rec.docs)) { at[id] = d.r; sentAt[id] = d.sent; }
+      return readAll();
+    };
+    if (!rec || !CL.uid) return;
+    if (CL.busy === rec) { CL.again = true; return; }
+    CL.busy = rec; CL.again = false; let all = CL.wipeAll === rec; CL.wipeAll = null;
+    try {
+      snap = await read(); if (moved()) return;
+      while (rec.wipe) { // everything was erased here: erase it there before anything else, except what others saved since
+        for (const d of snap.docs) { const b = d.data() || {}; if (!b.gone && (all || knownHere(rec.docs[d.id], b))) { await col.doc(d.id).delete(b.r); if (moved()) return; delete rec.docs[d.id]; } }
+        rec.wipe = all = false; disk.write();
+        snap = await read(); if (moved()) return;
+      }
+    } catch (e) { if (!moved()) cloudFail(e); return; } finally { cloudFree(rec); }
+    if (sheets.length && CL.merged) { CL.later = true; return; } // someone is typing: once they're done
     const remote = {};
-    snap.docs.forEach(d => { const b = d.exists && d.data(); if (b && b.data && typeof b.data === 'object') remote[d.id] = { u: b.u, data: b.data }; });
-    if (CL.rec.wipe) { // everything was erased here: erase it there before anything else
-      try { for (const id of Object.keys(remote)) await CL.col.doc(id).delete(); } catch (e) { cloudFail(e); return; }
-      CL.rec.wipe = false; CL.rec.base = {}; CL.rec.dirty.clear(); recSave();
-      for (const id of Object.keys(remote)) delete remote[id];
-    }
-    cloudMerge(remote);
-    CL.merged = true; CL.boot = null; CL.state = 'on'; CL.why = '';
+    snap.docs.forEach(d => { const b = d.exists && d.data(); if (b && (b.gone || (b.data && typeof b.data === 'object'))) remote[d.id] = { r: b.r || String(b.u), u: b.u, w: b.w, data: b.data, gone: !!b.gone }; else if (b && b.same) remote[d.id] = { r: b.r, same: true }; });
+    // Include writes recorded while the response was in flight before choosing the merge base.
+    if (!disk.refresh()) return;
+    // What another tab brought during the read may be newer than what was read: left for the next read.
+    const newer = Object.keys(rec.docs).filter(id => (rec.docs[id].r !== at[id] && rec.docs[id].r !== (remote[id] || {}).r) || (rec.docs[id].sent && rec.docs[id].sent !== sentAt[id]));
+    newer.forEach(id => { remote[id] = { same: true }; }); if (newer.length) setTimeout(cloudSync, 0);
+    const late = CL.late; CL.late = false; cloudMerge(remote, true); if (late) { if (sheets.length) CL.renderLater = true; else render(); }
+    CL.merged = true; CL.load = false; CL.state = 'on'; CL.why = ''; CL.tries = 0; CL.readAt = Date.now();
     cloudPaint(); cloudFlush();
   }
-  function cloudMerge(remote) {
-    const rec = CL.rec, wasReal = real(), local = wasReal ? chunksOf(S) : {}, lj = jsonOf(local);
-    for (const id of Object.keys(local)) if (rec.fresh || (CL.boot && lj[id] !== CL.boot[id])) rec.dirty.add(id); // never sent, or changed while connecting
-    const out = {}; let took = false;
-    for (const id of new Set([...Object.keys(local), ...Object.keys(remote)])) {
-      const l = local[id], r = remote[id], dirty = rec.dirty.has(id), moved = !!r && r.u !== rec.base[id];
-      if (r && !l) { out[id] = r.data; rec.base[id] = r.u; took = true; }
-      else if (l && !r) { out[id] = l; rec.dirty.add(id); }
-      else if (!dirty) { out[id] = moved ? r.data : l; if (moved) { rec.base[id] = r.u; took = true; } }
-      else if (!moved) out[id] = l;
-      else { out[id] = mergeChunk(id, l, r.data, rec.fresh); rec.base[id] = r.u; took = true; }
+  // The end of a read or a save. A sync asked for meanwhile gets its turn; `busy` holds whose turn it is, so
+  // one that hangs never keeps the next person waiting.
+  function cloudFree(rec) { if (CL.busy !== rec) return; CL.busy = null; if (CL.again) { CL.again = false; setTimeout(cloudSync, 0); } }
+  // The account's version is the one this device last saw, or its own save whose answer was lost.
+  const knownHere = (known, b) => !!known && (known.r === (b.r || String(b.u)) || (SYNC.attempts(known.sent).some(a => (b.w || []).slice(-1)[0] === a.w)));
+  // `all`: these are all the account's documents. One we knew of and that isn't there, with no mark that it was
+  // deleted, was lost by the server: it's sent again, not deleted here.
+  function cloudMerge(remote, all) {
+    if (S.demo) { if (!Object.keys(remote).some(id => remote[id].data)) return; S = defaultState(); } // the account's own data instead of the tour
+    const rec = CL.rec, before = real(), meta = before ? clone(chunksOf(S).meta) : null; let took = false, found = 0;
+    for (const id of new Set([...Object.keys(remote), ...(all ? Object.keys(rec.docs) : [])])) {
+      const there = remote[id], known = rec.docs[id];
+      // An unchanged read cannot tell whether another tab's PUT is still in flight.
+      if (!there) { if (!(known?.sent && known.r == null)) delete rec.docs[id]; continue; }
+      if (known && known.ix && known.r === there.r) continue;
+      if (there.same) continue; // another tab moved on meanwhile: the next read brings it
+      const units = there.gone ? {} : SYNC.split(id, canon(id, there.data)), ix = SYNC.index(units);
+      const base = !known || revNo(there.r) < revNo(known.r) ? null /* the server was put back to an earlier day: what is newer here is not a deletion there */ : known.r == null && known.u === there.u ? ix : SYNC.landed(known.ix, known.sent, ix, there.w); // from 2.7.0: unchanged there since, so all that differs changed here
+      const m = before || (known && known.ix && id !== 'meta') ? mergeDoc(id, base, units) : (putUnits(id, SYNC.split(id, chunksOf(S)[id]), units), { changed: true, conflicts: 0 });
+      took = took || m.changed; found += m.conflicts; rec.docs[id] = { r: there.r, ix };
     }
-    rec.fresh = false;
-    if (took) {
-      const key = S.settings.ai.key, before = wasReal;
-      S = migrate(fromChunks(out)); scheduleRemind();
-      if (key) S.settings.ai.key = key;
-      if (!before && S.onboarded) { UI.tab = 'home'; UI.date = todayKey(); }
-      setTimeout(() => toast(t(before ? 'cloudUpdated' : 'cloudBack')), 50);
-    }
-    // What the account holds now, so later saves send only what changed.
-    const now = real() ? jsonOf(chunksOf(S)) : {};
-    CL.sent = {}; for (const id of Object.keys(now)) if (!rec.dirty.has(id)) CL.sent[id] = now[id];
-    recSave();
-    if (took) { try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } if (!sheets.length) render(); else CL.renderLater = true; }
+    // Erased from another device while this one still has something new: that is kept, and so are its settings.
+    if (before && !S.onboarded && Object.keys(chunksOf(S)).some(id => id !== 'meta' && Object.keys(indexOf(id, chunksOf(S)[id])).length)) putUnits('meta', SYNC.split('meta', chunksOf(S).meta), SYNC.split('meta', meta));
+    disk.write(); try { localStorage.removeItem(CLOUD_KEY); } catch (e) { /* ignore */ }
+    if (!took) return;
+    scheduleRemind();
+    if (!before && S.onboarded) { UI.tab = 'home'; UI.date = todayKey(); }
+    if (S.onboarded) setTimeout(() => toast(t(found ? 'conflictFound' : before ? 'cloudUpdated' : 'cloudBack')), 50);
+    if (!sheets.length) render(); else CL.renderLater = true;
   }
-  // Changed both here and elsewhere since they last met: keep both. Days and foods from both places,
-  // and this browser's version where the same day (or food) differs; settings from the account on a new browser.
-  function mergeChunk(id, l, r, fresh) {
-    if (id === 'meta') return fresh ? Object.assign({}, l, r, { settings: Object.assign({}, l.settings, r.settings) }) : l;
-    if (Array.isArray(l.items)) { const have = new Set(l.items.map(x => x && x.id)); return { items: l.items.concat((Array.isArray(r.items) ? r.items : []).filter(x => x && !have.has(x.id))) }; }
-    return { days: Object.assign({}, r.days || {}, l.days || {}) };
-  }
-  // After each save: note which documents changed, and send them a moment later.
+  // After each save: send what changed a moment later.
   function cloudNote() {
-    // Offline (or still connecting) too: the note is kept with the data, so closing the app before the
-    // connection is back doesn't lose track of what the account hasn't seen.
-    if (!['on', 'wait', 'fail'].includes(CL.state) || !CL.rec || !real()) return;
-    const now = jsonOf(chunksOf(S)), was = CL.merged ? CL.sent : CL.boot || {}; let changed = false;
-    for (const id of Object.keys(now)) if (now[id] !== was[id] && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
-    for (const id of Object.keys(was)) if (!(id in now) && !CL.rec.dirty.has(id)) { CL.rec.dirty.add(id); changed = true; }
-    if (changed) recSave();
-    if (CL.state !== 'on' || !CL.merged) return;
-    clearTimeout(CL.timer); CL.timer = setTimeout(cloudFlush, 1500);
+    if (!CL.rec || !real()) return;
+    CL.skip.clear();
+    if (CL.state === 'on' && CL.merged) { clearTimeout(CL.timer); CL.timer = setTimeout(cloudFlush, 1500); }
+    else if (CL.state === 'fail' && CL.why === 'retry' && !CL.retry) cloudAgain();
   }
   async function cloudFlush() {
-    if (CL.state !== 'on' || !CL.merged || CL.busy || !real()) return;
-    CL.busy = true;
+    if (CL.state !== 'on' || !CL.merged || CL.busy === CL.rec || !real()) return;
+    CL.busy = CL.rec; const col = CL.col, rec = CL.rec, moved = () => CL.rec !== rec || !CL.uid, met = {}; let id;
     try {
-      while (CL.rec.dirty.size && CL.state === 'on' && real()) {
-        const id = CL.rec.dirty.values().next().value, ch = chunksOf(S)[id], ref = CL.col.doc(id);
-        if (!ch) { await ref.delete(); delete CL.rec.base[id]; delete CL.sent[id]; CL.rec.dirty.delete(id); recSave(); continue; }
-        const json = JSON.stringify(ch);
-        if (json.length > 250000) { CL.why = 'tooBig'; CL.rec.dirty.delete(id); recSave(); continue; } // over a document's size: kept here only
-        const u = Date.now();
-        await ref.set({ v: 1, u, data: JSON.parse(json) });
-        CL.rec.base[id] = u; CL.sent[id] = json;
-        if (JSON.stringify(chunksOf(S)[id]) === json) CL.rec.dirty.delete(id); // changed again while sending: send again
-        recSave(); CL.last = Date.now();
+      while (CL.state === 'on' && CL.merged && real() && !moved() && disk.refresh() && (id = pendingDocs().find(x => !CL.skip.has(x)))) {
+        const ch = chunksOf(S)[id], ix = indexOf(id, ch), known = CL.rec.docs[id], base = known ? known.r : null, json = JSON.stringify(ch || null);
+        if (json.length > 250000) { CL.why = 'tooBig'; CL.skip.add(id); continue; } // over a document's size: kept here only
+        try {
+          const w = disk.tab + '-' + ++disk.n;
+          CL.rec.docs[id] = Object.assign({ r: null, ix: {} }, known, { sent: SYNC.remember({ w, ix }, known && known.sent) }); disk.write();
+          if (CL.rec.docs[id].r !== base) continue;
+          const u = Date.now(), done = Object.keys(ix).length || ['meta', 'foods', 'meals'].includes(id) ? await col.doc(id).set(Object.assign({ v: 1, u, data: JSON.parse(json) }, SERVER ? { base, w } : null)) : await col.doc(id).delete(base, w);
+          if (moved()) return; if (SERVER && !(done && done.ok)) throw { code: 'offline' }; // cut short: look before sending again
+          if (CL.rec.docs[id]?.r !== base) continue;
+          CL.rec.docs[id] = { r: (done && done.r) || String(u), ix }; disk.write(); CL.last = Date.now();
+        } catch (e) {
+          if (e.code !== 'conflict' || moved()) throw e;
+          if (!CL.merged) break; // all erased here meanwhile: the next sync looks at what's there
+          if ((met[id] = (met[id] || 0) + 1) > 5) throw { code: 'retry' }; // others keep saving it: give them a moment
+          if (!disk.refresh()) return;
+          if ((CL.rec.docs[id] || {}).r !== base) continue; // another tab brought a newer version meanwhile
+          if (!e.doc) { delete CL.rec.docs[id]; continue; } // the server lost it: send it as new
+          if (sheets.length) { CL.later = true; break; }
+          cloudMerge({ [id]: e.doc }, false); // changed there meanwhile: merge, then send again
+        }
       }
-    } catch (e) { cloudFail(e); }
-    finally { CL.busy = false; cloudPaint(); }
+    } catch (e) { if (!moved()) cloudFail(e); }
+    finally { cloudFree(rec); cloudPaint(); }
+  }
+  // Merges that waited for an open form, and other tabs' saves.
+  function syncLater() {
+    if (sheets.length) { CL.later = true; return; }
+    const again = CL.later; CL.later = false;
+    let now = null; try { now = localStorage.getItem(STORE_KEY); } catch (e) { /* storage blocked */ }
+    if (now && disk.raw && now !== disk.raw) { if (!disk.absorb(now)) return false; if (disk.extra) save(); if (disk.news) render(); } // writing only then: two tabs never answer each other forever
+    if (again && ['on', 'wait'].includes(CL.state)) cloudSync(); // wait: it was put off while reconnecting
+  }
+  function cloudAgain() {
+    clearTimeout(CL.retry); CL.retry = 0;
+    if (CL.state !== 'fail' || CL.why !== 'retry') return;
+    // A write whose answer never came may have arrived: look before sending anything else, or its name is lost.
+    if (CL.merged && !Object.values(CL.rec.docs).some(d => d.sent)) { CL.state = 'on'; cloudFlush(); } else { CL.state = 'wait'; cloudSync(); cloudPaint(); }
   }
   function cloudFail(e) {
     const code = e && e.code;
     if (SERVER && code === 'signedOut') { sessionEnded(); return; }
     if (['invalid_argument', 'not_granted', 'capability_disabled', 'capability_removed', 'revoked'].includes(code)) { CL.state = 'local'; CL.why = code === 'invalid_argument' ? 'noWrite' : 'off'; }
     else if (code === 'quota_exceeded') { CL.state = 'fail'; CL.why = 'full'; }
-    else { // offline or busy: try again in a while, merging first if that never happened
-      CL.state = 'fail'; CL.why = 'retry'; clearTimeout(CL.retry);
-      CL.retry = setTimeout(() => { if (CL.state !== 'fail' || CL.why !== 'retry') return; if (CL.merged) { CL.state = 'on'; cloudFlush(); } else { CL.state = 'wait'; cloudSync(); } }, 20000);
+    else { // offline or busy: again in 5 s, 10 s, 20 s… up to 5 min, eight times; then when back online, reopened, or something is saved
+      CL.state = 'fail'; CL.why = 'retry'; clearTimeout(CL.retry); CL.retry = 0;
+      if (CL.tries < 8) CL.retry = setTimeout(cloudAgain, Math.min(300000, 5000 * 2 ** CL.tries++) * (0.8 + Math.random() * 0.4));
     }
     cloudPaint();
   }
-  // Reset: erase the account copy too, now or the next time it can be reached.
-  async function cloudWipe() {
-    if (!CL.rec) return;
-    CL.rec.wipe = true; CL.rec.dirty.clear(); CL.sent = {}; recSave();
-    if (CL.state !== 'on') return;
+  // Someone else signs in here while this person's changes wait to be sent: they're set aside under that
+  // account only, and come back when it signs in on this device again.
+  const HELD_KEY = 'qoot:held';
+  function holdFor(uid) {
+    if (!uid) return false;
+    try { if (localStorage.getItem(GONE_KEY) === uid) return true; const all = JSON.parse(localStorage.getItem(HELD_KEY) || '{}'); if (all[uid]) { const ch = chunksOf(migrate(JSON.parse(all[uid]))); for (const id of Object.keys(ch)) mergeDoc(id, null, SYNC.split(id, ch[id])); } all[uid] = disk.pack(); localStorage.setItem(HELD_KEY, JSON.stringify(all)); return true; } catch (e) { return false; }
+  }
+  // What is kept under `key`. Text that can't be read is moved out of the way, not deleted, so it never stops a sign-in.
+  function readKept(key) {
+    const raw = localStorage.getItem(key);
+    try { const v = JSON.parse(raw || 'null'); if (v === null || (typeof v === 'object' && !Array.isArray(v))) return v; } catch (e) { /* damaged */ }
+    localStorage.removeItem(key); // first, as there may be no room for both
+    try { localStorage.setItem(key + ':damaged:' + Date.now(), raw); } catch (e) { localStorage.setItem(key, raw); throw e; }
+    return null;
+  }
+  // Two copies of one account's data as one: everything in either stays, and what differs is a conflict to choose from.
+  function joinKept(held, aside) {
+    const now = S;
     try {
-      const snap = await readAll();
-      for (const d of snap.docs) await CL.col.doc(d.id).delete();
-      CL.rec.wipe = false; CL.rec.base = {}; recSave();
-    } catch (e) { cloudFail(e); }
+      const d = JSON.parse(held); S = migrate(d);
+      const ch = chunksOf(migrate(JSON.parse(aside))); for (const id of Object.keys(ch)) mergeDoc(id, null, SYNC.split(id, ch[id]));
+      return JSON.stringify(Object.assign({}, S, { _sync: d._sync }));
+    } catch (e) { localStorage.setItem(HELD_KEY + ':damaged:' + Date.now(), held); return aside; } finally { S = now; }
+  }
+  function takeHeld(uid) {
+    try {
+      const all = JSON.parse(localStorage.getItem(HELD_KEY) || '{}'); if (!all[uid]) return;
+      const d = JSON.parse(all[uid]), here = real() ? S : null; S = migrate(d); CL.rec = (d._sync && d._sync.rec) || null;
+      if (here) { const ch = chunksOf(here); for (const id of Object.keys(ch)) mergeDoc(id, null, SYNC.split(id, ch[id])); }
+      disk.write(); if (disk.full) return; delete all[uid];
+      if (Object.keys(all).length) localStorage.setItem(HELD_KEY, JSON.stringify(all)); else localStorage.removeItem(HELD_KEY);
+    } catch (e) { /* stays set aside */ }
+  }
+  /* ----- Conflicts: two versions of one thing, for the person to choose ----- */
+  const conflictBar = () => (S.conflicts.length && !S.demo ? `<div class="demo-bar backup-bar" id="conflict-bar"><span>${T('conflictBar', { n: S.conflicts.length })}</span><button type="button" class="btn sm" data-act="openConflicts">${T('conflictOpen')}</button></div>` : '');
+  function conflictText(c, v) {
+    if (v == null) return t('conflictGone');
+    if (typeof v !== 'object') return typeof v === 'boolean' ? t(v ? 'conflictOn' : 'conflictOff') : typeof v === 'number' ? fmt(v, 1) : String(v);
+    if (v.per) { const n = entryTotal(v); return `${v.name || t('quickDefault')} · ${fmt(n.k)} kcal`; }
+    return [v.name, v.k && v.unit ? `${fmt(v.k)} kcal` : '', v.kcal ? `${fmt(v.kcal)} kcal` : '', v.mins ? qtyUnit(v.mins, 'min') : '', v.ml ? `${v.ml} ml` : '', v.r != null && !v.name ? `${v.r}/10` : ''].filter(Boolean).join(' · ') || t('conflictOther');
+  }
+  function conflictWhere(c) {
+    const day = /^\d{4}-\d\d-\d\d/.test(c.path) ? c.path.slice(0, 10) : '', f = day ? c.path.slice(11).split('/')[0] : c.path.split('/')[0];
+    return [t({ log: 'eodRow_food', water: 'water', workouts: 'workout', weight: 'weight', steps: 'steps', burn: 'watchBurn', i: 'meals', weeks: 'week' }[f] || 'tab_settings'), day ? fmtDate(day, true) : ''].filter(Boolean).join(t('sep'));
+  }
+  function renderConflicts() {
+    return `<div class="sh-head"><h2>${T('conflictTitle')}</h2>${closeBtn()}</div><p>${T('conflictBody')}</p>${S.conflicts.map(c => `<section class="card"><b>${esc(conflictWhere(c))}</b>
+      <p class="fine">${T('conflictKept')} ${esc(conflictText(c, SYNC.split(c.doc, chunksOf(S)[c.doc])[c.path]))}</p><p class="fine">${T('conflictMine')} ${esc(conflictText(c, c.mine))}</p>
+      <div class="sh-actions"><button type="button" class="btn grow" data-act="cfDrop" data-id="${esc(c.id)}">${T('conflictDrop')}</button><button type="button" class="btn primary grow" data-act="cfUse" data-id="${esc(c.id)}">${T(c.mine == null ? 'delete' : 'conflictUse')}</button></div></section>`).join('')}`;
+  }
+  function settleConflict(id, use) {
+    const c = S.conflicts.find(x => x.id === id); if (!c) return;
+    if (use) { const was = SYNC.split(c.doc, chunksOf(S)[c.doc]), units = Object.assign({}, was); if (c.mine == null) delete units[c.path]; else units[c.path] = c.mine; putUnits(c.doc, was, units); }
+    S.conflicts = S.conflicts.filter(x => x.id !== id); save();
+    if (S.conflicts.length) refreshSheet(topSheet('conflicts')); else { closeSheet(); render(); }
+  }
+  // Reset: erase the account copy too. At once if it can be reached; later, only the versions known here now
+  // (`rec.docs` stays, to tell), as other devices may have saved more by then.
+  function cloudWipe(later) {
+    if (!CL.rec) return;
+    CL.rec.wipe = true; CL.merged = false; CL.wipeAll = later ? null : CL.rec;
+    if (CL.state !== 'local') setTimeout(cloudSync, 0);
   }
   /* ================= Accounts (on the Qoot server) ================= */
   // Each person signs in (email and password, or Google), and their data is kept on the server under their
   // account, using the same documents and merging as the Claude-link copy above. The browser copy stays the
   // one the app reads, so it opens at once and works offline. A device remembers whose data it holds, so
   // another person signing in on it never sees (or receives) the previous person's data.
-  const ACCT_KEY = 'qoot:acct', OWNER_KEY = 'qoot:owner', ASIDE_KEY = 'qoot:aside';
+  const ACCT_KEY = 'qoot:acct', OWNER_KEY = 'qoot:owner', ASIDE_KEY = 'qoot:aside', BYE_KEY = 'qoot:bye', GONE_KEY = 'qoot:gone';
   // On a static host (GitHub Pages, any plain file server) there is no /api: the app then runs as before accounts
   // existed, with data in this browser only. Remembered, so the sign-in screen doesn't flash on every visit.
   const NOSERVER_KEY = 'qoot:noserver';
-  const ACC = { user: null, cfg: { google: null, reset: false }, mode: 'login', busy: false, offline: false, reset: null, gis: null, noServer: false };
+  const ACC = { user: null, cfg: { google: null, reset: false }, mode: 'login', busy: false, offline: false, reset: null, dead: false, ended: false, say: null, typed: {}, was: null, asked: false, again: 0, gis: null, noServer: false };
   try { ACC.noServer = localStorage.getItem(NOSERVER_KEY) === '1'; } catch (e) { ACC.noServer = false; }
   if (ACC.noServer) CL.state = 'none';
   try { ACC.user = JSON.parse(localStorage.getItem(ACCT_KEY) || 'null'); } catch (e) { ACC.user = null; }
   { const m = location.search.match(/[?&]reset=([\w-]{20,})/); if (m) { ACC.reset = m[1]; ACC.mode = 'reset'; } }
-  const needAuth = () => SERVER && !ACC.noServer && ((!ACC.user && !S.demo) || ACC.mode === 'reset'); // demo data opens the app without an account (and is never synced)
-  async function apiCall(method, p, body) {
-    const ctl = window.AbortController ? new AbortController() : null, tm = setTimeout(() => ctl && ctl.abort(), 15000);
-    let r;
+  const needAuth = () => SERVER && !ACC.noServer && ((!ACC.user && !S.demo) || ACC.mode === 'reset' || ACC.mode === 'forgot'); // demo data opens the app without an account (and is never synced)
+  async function apiCall(method, p, body, more) {
+    const ctl = window.AbortController ? new AbortController() : null, tm = setTimeout(() => ctl && ctl.abort(), p === '/api/data' ? 45000 : 15000); // a part of the data can be 200 KB and more
+    let r, j = {};
     try {
-      r = await fetch(p, { method, credentials: 'same-origin', cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
+      r = await fetch(p, { method, credentials: 'same-origin', cache: 'no-store', headers: Object.assign(body ? { 'Content-Type': 'application/json' } : {}, /^\/api\/(data|password|account)/.test(p) && CL.uid ? { 'X-Qoot-User': CL.uid } : null, more), body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
+      try { j = await r.json(); } catch (e) { if (e.name !== 'SyntaxError') throw e; /* no body */ }
     } catch (e) { throw Object.assign(new Error('offline'), { code: 'offline' }); } finally { clearTimeout(tm); }
-    let j = {}; try { j = await r.json(); } catch (e) { /* no body */ }
-    if (!r.ok) throw Object.assign(new Error(j.error || 'http'), { code: r.status === 401 && j.error === 'signedOut' ? 'signedOut' : r.status === 507 ? 'quota_exceeded' : 'http', api: j.error || 'server', status: r.status });
+    if (!r.ok) throw Object.assign(new Error(j.error || 'http'), { doc: j.doc, wait: j.wait, code: r.status === 409 && j.error === 'conflict' ? 'conflict' : r.status === 401 && j.error === 'signedOut' ? 'signedOut' : r.status === 507 ? 'quota_exceeded' : 'http', api: j.error || 'server', status: r.status });
     return j;
   }
   // The server, behind the same small interface the Claude link's database offers.
   const serverCol = {
     onSnapshot(ok, bad) {
-      apiCall('GET', '/api/data').then(j => ok({ metadata: { fromCache: false }, docs: (j.docs || []).map(d => ({ id: d.id, exists: true, data: () => ({ u: d.u, data: d.data }) })) }), bad);
+      // Says which versions it holds, so only what changed is sent; a lot at once comes in parts. The parts
+      // received stay for the next try if one fails.
+      const have = {}, got = CL.got = CL.got || new Map(), known = (!S.demo && CL.rec && CL.rec.docs) || {};
+      for (const id of Object.keys(known)) if (known[id].ix && known[id].r) have[id] = known[id].r;
+      for (const [id, d] of got) if (d.same) got.delete(id); else if (d.r) have[id] = d.r;
+      const part = n => apiCall('GET', '/api/data', null, { 'X-Qoot-Have': JSON.stringify(have) }).then(j => {
+        const docs = j.docs, more = docs && docs.some(d => d.later); if (!docs || CL.got !== got || (more && n > 60)) throw { code: 'retry' }; // cut short, or another person's by now
+        for (const d of docs) if (!d.later && !(d.same && got.has(d.id))) { got.set(d.id, d); if (d.r) have[d.id] = d.r; }
+        const el = document.getElementById('load-n'); if (el) el.textContent = t('loadPart', { n: fmt(100 * docs.filter(d => !d.later).length / docs.length) });
+        if (more) { CL.tries = 0; return part(n + 1); }
+        CL.got = null;
+      });
+      part(1).then(() => ok({ metadata: { fromCache: false }, docs: [...got.values()].map(d => ({ id: d.id, exists: true, data: () => d })) })).catch(bad);
       return () => {};
     },
-    doc: id => ({ set: b => apiCall('PUT', '/api/data/' + id, b), delete: () => apiCall('DELETE', '/api/data/' + id) }),
+    doc: id => ({ set: b => apiCall('PUT', '/api/data/' + id, b), delete: (base, w) => apiCall('DELETE', '/api/data/' + id, { base, w }) }),
   };
   function setUser(u) {
-    ACC.user = { id: u.id, email: u.email, name: u.name || '', google: !!u.google, password: !!u.password };
+    ACC.user = { id: u.id, email: u.email, name: u.name || '', google: !!u.google, password: !!u.password, deletePassword: !!u.deletePassword };
     try { localStorage.setItem(ACCT_KEY, JSON.stringify(ACC.user)); } catch (e) { /* ignore */ }
   }
+  // Signing out counts once the server has ended the session. Offline (or if it couldn't save that), a note
+  // stays, and until it's done this browser doesn't use the session it still holds. True when nothing is left.
+  async function sayBye(now) { // now: even if there was no room for the note
+    try { if (!now && !localStorage.getItem(BYE_KEY)) return true; } catch (e) { return true; }
+    try { await apiCall('POST', '/api/logout'); } catch (e) { if (![404, 405, 501].includes(e.status)) return false; }
+    try { localStorage.removeItem(BYE_KEY); } catch (e) { /* ignore */ }
+    return true;
+  }
+  // The server answered, and it has accounts: a note that it can't be reached goes, and the sign-in options
+  // (Google, password reset) are asked for if they haven't come yet.
+  function reached() {
+    if (ACC.offline) { ACC.offline = false; ACC.say = null; if (needAuth() && !sheets.length) render(); }
+    if (!ACC.asked) apiCall('GET', '/api/config').then(c => { ACC.asked = true; ACC.cfg = Object.assign(ACC.cfg, c); if (needAuth() && !sheets.length) render(); }).catch(() => { /* asked again with the next answer */ });
+  }
   async function serverStart() {
-    // Sign-in options (Google, password reset) are asked for only once the server is known to have accounts.
-    const loadConfig = () => apiCall('GET', '/api/config').then(c => { ACC.cfg = Object.assign(ACC.cfg, c); if (needAuth() && !sheets.length) render(); }).catch(() => { /* offline */ });
-    try { setUser((await apiCall('GET', '/api/me')).user); serverFound(); loadConfig(); }
+    clearTimeout(ACC.again); const who = ACC.user;
+    const down = () => { ACC.offline = true; if (needAuth() && !sheets.length) render(); ACC.again = setTimeout(() => { if (!ACC.user && !ACC.busy) serverStart(); }, 30000); };
+    if (!(await sayBye())) { ACC.user = null; down(); return; }
+    try { const { user } = await apiCall('GET', '/api/me'); if (ACC.user !== who) return; setUser(user); serverFound(); reached(); }
     catch (e) {
+      if (ACC.user !== who) return; // signed in meanwhile
       if (e.code !== 'offline' && [404, 405, 501].includes(e.status)) { noServer(); return; } // a static host: no accounts here
-      if (e.status) { serverFound(); loadConfig(); }
-      if (e.code === 'signedOut') { sessionEnded(); return; }
-      if (!ACC.user) { ACC.offline = true; if (!sheets.length) render(); return; } // no account known here yet
+      if (e.status) { serverFound(); reached(); }
+      if (e.code === 'signedOut') { if (ACC.user) sessionEnded(); else if (needAuth()) { closeAll(); render(); } return; }
+      if (!ACC.user) { down(); return; } // no account known here yet
     }
-    if (ACC.mode !== 'reset') serverSync(); // offline with a known account: keep working, sync when back
+    if (!needAuth() && !CL.uid) serverSync(); // offline with a known account: keep working, sync when back
   }
   function noServer() {
     const was = ACC.noServer;
@@ -2243,77 +2493,134 @@ ${text}`;
     ACC.noServer = false; CL.state = 'wait';
     try { localStorage.removeItem(NOSERVER_KEY); } catch (e) { /* ignore */ }
   }
-  function serverSync() {
+  function serverSync(fresh) { // fresh: a new account, with nothing to wait for
+    if (disk.unseen()) { location.reload(); return; }
+    if (S.demo) takeAside(); // a reset link opened during the tour: what was set aside for it counts again
+    try { // and if the tour ended some other way (a backup brought in), it waits with what is held for its owner
+      const kept = readKept(ASIDE_KEY), of = kept && kept._sync && kept._sync.rec && kept._sync.rec.uid;
+      if (of) {
+        const raw = localStorage.getItem(ASIDE_KEY), all = readKept(HELD_KEY) || {};
+        all[of] = all[of] && all[of] !== raw ? joinKept(all[of], raw) : raw;
+        localStorage.setItem(HELD_KEY, JSON.stringify(all)); localStorage.removeItem(ASIDE_KEY);
+      }
+    } catch (e) { // no room
+      // clearLocal would discard the only copy of the previous owner's edits.
+      try { localStorage.setItem(BYE_KEY, '1'); } catch (_) { /* full */ }
+      forgetUser(); toast(t('heldNoRoom')); sayBye(true); return;
+    }
     const uid = ACC.user.id;
     let owner = null; try { owner = localStorage.getItem(OWNER_KEY); } catch (e) { /* ignore */ }
-    if (owner && owner !== uid) clearLocal(); // another person's data on this device
+    if (owner && owner !== uid) { // another person's data on this device
+      if ((unsent() || (photosIn ? myPhotos().length : /"photo":"/.test(JSON.stringify(S)))) && (!CL.rec || CL.rec.uid === owner) && !holdFor(owner)) { toast(t('heldNoRoom')); apiCall('POST', '/api/logout').catch(() => { /* the session ends by itself */ }); forgetUser(); return; }
+      clearLocal();
+    }
+    takeHeld(uid);
     try { localStorage.setItem(OWNER_KEY, uid); } catch (e) { /* ignore */ }
     if (!S.onboarded && !S.settings.name && ACC.user.name) S.settings.name = ACC.user.name;
-    CL.uid = uid; CL.col = serverCol; CL.rec = recLoad(uid); CL.state = 'wait'; CL.why = ''; CL.merged = false; CL.sent = {};
-    CL.boot = real() ? jsonOf(chunksOf(S)) : {};
+    CL.uid = uid; CL.col = serverCol; CL.rec = recLoad(uid); CL.state = 'wait'; CL.why = ''; CL.merged = false; CL.tries = 0; CL.skip.clear(); CL.got = null; CL.late = false; CL.load = !fresh && !S.onboarded && !CL.rec.wipe;
+    disk.write();
     if (!sheets.length) render();
     cloudSync();
   }
   // Removes this device's copy (data, photos, sync notes). The account keeps everything.
   function clearLocal() {
     const lng = S.settings.lang; S = defaultState(); S.settings.lang = lng;
-    try { [STORE_KEY, CLOUD_KEY, OWNER_KEY, BACKUP_KEY, ASIDE_KEY].forEach(k => localStorage.removeItem(k)); localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ }
-    PHOTOS.clear(); THUMBS.clear();
-    idbDo('readwrite', st => st.clear()).catch(() => { /* nothing stored */ });
-    CL.rec = null; CL.sent = {}; CL.merged = false; CL.boot = null;
+    CL.rec = null; CL.merged = false; disk.raw = null;
+    try { [STORE_KEY, CLOUD_KEY, OWNER_KEY, BACKUP_KEY, ASIDE_KEY].forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignore */ }
+    disk.write();
+    if (localStorage.getItem(HELD_KEY)) gcPhotos(); // someone's unsent changes wait here: only their photos stay
+    else { PHOTOS.clear(); THUMBS.clear(); idbDo('readwrite', st => st.clear()).catch(() => { /* nothing stored */ }); }
   }
-  function forgetUser() {
-    ACC.user = null; try { localStorage.removeItem(ACCT_KEY); } catch (e) { /* ignore */ }
+  function forgetUser(ended) {
+    toastOff();
+    ACC.ended = !!ended; ACC.user = null; try { localStorage.removeItem(ACCT_KEY); } catch (e) { /* ignore */ }
     clearTimeout(CL.timer); clearTimeout(CL.retry);
     CL.state = 'wait'; CL.why = ''; CL.uid = null; CL.col = null; CL.merged = false;
-    ACC.mode = 'login'; closeAll(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
+    if (!ACC.reset) ACC.mode = 'login'; closeAll(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
   }
   // The session ended elsewhere (expired, or the password changed): sign in again. Data stays on this
-  // device until then, and goes up with the next sign-in to the same account.
-  function sessionEnded() { forgetUser(); }
-  function signedIn(u) {
+  // device until then, and goes up with the next sign-in to the same account. The form says why, unless
+  // another tab signed out: that one has already removed the account's name.
+  function sessionEnded() {
+    let here = false; try { here = localStorage.getItem(ACCT_KEY) === JSON.stringify(ACC.user); } catch (e) { /* storage blocked */ }
+    forgetUser(here);
+  }
+  function endReset() { ACC.reset = null; ACC.dead = false; try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
+  function signedIn(u, fresh) {
     ACC.offline = false; setUser(u);
-    if (ACC.mode === 'reset') { ACC.reset = null; try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ } }
-    ACC.mode = 'login'; serverSync(); window.scrollTo(0, 0);
+    try { localStorage.removeItem(BYE_KEY); } catch (e) { /* ignore */ } // signing in ended the session this browser had
+    if (ACC.mode === 'reset') endReset();
+    ACC.typed = {}; ACC.mode = 'login'; serverSync(fresh); window.scrollTo(0, 0);
   }
 
-  const authErrText = e => { const k = 'authErr_' + (e.code === 'offline' ? 'offline' : e.api); return I18N.en.s[k] != null ? t(k) : t('authErr_server'); };
+  const authErrText = e => {
+    const k = 'authErr_' + (e.code === 'offline' ? (navigator.onLine === false ? 'offline' : 'unreachable') : e.api === 'tooMany' && e.wait > 0 ? 'wait' : e.api);
+    return I18N.en.s[k] != null ? t(k, { field: e.field && t(e.field).toLowerCase(), time: e.wait > 90 ? tn('authHours', Math.ceil(e.wait / 60)) : e.wait > 0 && tn('authMins', Math.ceil(e.wait)) }) : t('authErr_server');
+  };
   const authVal = id => { const el = document.getElementById(id); return el ? el.value : ''; };
-  function authMsg(msg, ok) { const el = document.getElementById('auth-err'); if (el) { el.textContent = msg; el.classList.toggle('ok', !!ok); } }
-  async function authDo(p, body, after) {
-    if (ACC.busy) return;
-    ACC.busy = true; authMsg('');
-    const btns = [...document.querySelectorAll('.auth button')]; btns.forEach(b => { b.disabled = true; });
-    try { await after(await apiCall('POST', p, body)); }
-    catch (e) { authMsg(authErrText(e)); }
-    finally { ACC.busy = false; btns.forEach(b => { if (b.isConnected) b.disabled = false; }); }
+  const authForm = () => document.querySelector('form.auth, .layer:not(.closing) form.acct'); // the sign-in page, or the password and delete sheets
+  function authMsg(say, ok) { ACC.say = say && { say, ok: !!ok }; const f = authForm(), el = f && f.querySelector('.err'); if (el) { el.textContent = say ? say() : ''; el.classList.toggle('ok', !!ok); } }
+  const authLock = () => document.querySelectorAll('.auth button, .acct button').forEach(b => { b.disabled = ACC.busy; });
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/; // the server's own rule
+  const AT_FAULT = { badEmail: '[type=email]', emailTaken: '[type=email]', badLogin: '[type=password]', badCurrent: '[autocomplete=current-password]', shortPassword: '[autocomplete=new-password]', weakPassword: '[autocomplete=new-password]' };
+  async function authDo(p, body, after, method = 'POST') {
+    if (ACC.busy || !authForm()) return;
+    let bad = null;
+    const fields = authForm().querySelectorAll(p === '/api/forgot' ? '[required][type=email]' : '[required]');
+    const el = p !== '/api/google' && [...fields].find(i => !i.value || (i.type === 'email' && !EMAIL.test(i.value)));
+    if (el) bad = el.value || ACC.mode === 'forgot' ? { api: 'badEmail' } : { api: 'need', field: el.dataset.l };
+    else {
+      ACC.busy = true; authMsg(null); authLock();
+      try { const j = await apiCall(method, p, body); reached(); await after(j); }
+      catch (e) { bad = e; if (e.code === 'offline') ACC.offline = needAuth(); else reached(); }
+      finally { ACC.busy = false; authLock(); }
+    }
+    if (bad && bad.code === 'signedOut') { sessionEnded(); return; }
+    if (bad) { if (bad.api === 'badToken') ACC.dead = true; authMsg(() => authErrText(bad)); if (ACC.dead) render(); }
+    // The buttons were off meanwhile, which drops the focus: back to the field at fault, or else the button.
+    const f = authForm(), at = f && (el || (bad && AT_FAULT[bad.api] && f.querySelector(AT_FAULT[bad.api])) || (document.activeElement === document.body && f.querySelector('.primary, .danger-fill')));
+    if (at) at.focus();
+    if (bad && f) f.querySelector('.err').scrollIntoView({ block: 'nearest' });
   }
-  const pwField = (id, auto, label) => `<label class="field"><span>${T(label || 'authPassword')}</span><input id="${id}" type="password" dir="ltr" autocomplete="${auto}" minlength="8" maxlength="200" required></label>`;
-  const emailField = () => `<label class="field"><span>${T('authEmail')}</span><input id="auth-email" type="email" dir="ltr" inputmode="email" autocomplete="email" maxlength="200" required></label>`;
+  const pwField = (id, auto, label = 'authPassword') => `<label class="field"><span>${T(label)}</span><input id="${id}" type="password" dir="ltr" autocomplete="${auto}" minlength="8" maxlength="200" required data-l="${label}"></label>`;
+  const emailField = () => `<label class="field"><span>${T('authEmail')}</span><input id="auth-email" type="email" dir="ltr" inputmode="email" autocomplete="email" maxlength="200" required data-l="authEmail"></label>`;
+  const userField = email => `<input type="text" autocomplete="username" value="${esc(email)}" hidden>`; // tells a password manager whose password it is
+  // The form is drawn again when the sign-in options come and when the language or the form changes. The inputs
+  // themselves move over, so what was typed and the caret stay (a password only on the same form), and so does the focus.
+  function authBack() {
+    const f = document.querySelector('form.auth'), [old, at] = ACC.was; ACC.was = null;
+    if (old) old.querySelectorAll('input[id]').forEach(i => { if (i.type !== 'password') ACC.typed[i.id] = i; });
+    f.querySelectorAll('input[id]').forEach(i => { const was = i.type !== 'password' ? ACC.typed[i.id] : old && old.dataset.submit === f.dataset.submit && old.querySelector('#' + i.id); if (was) i.replaceWith(was); });
+    authLock();
+    const same = document.activeElement === document.body && at !== document.body && [...appEl.querySelectorAll('button, input')].find(x => x.id === at.id && x.type === at.type && x.dataset.act === at.dataset.act && x.dataset.v === at.dataset.v);
+    if (same) same.focus({ preventScroll: true });
+  }
   function viewAuth() {
-    const m = ACC.mode, google = ACC.cfg.google && (m === 'login' || m === 'signup');
+    const m = ACC.mode, google = ACC.cfg.google && (m === 'login' || m === 'signup'), old = document.querySelector('form.auth');
+    ACC.was = [old, document.activeElement]; if (!old) ACC.say = null;
+    const err = `<p class="err${ACC.say && ACC.say.ok ? ' ok' : ''}" id="auth-err" role="alert">${ACC.say ? esc(ACC.say.say()) : ''}</p>`;
     let form;
     if (m === 'reset') form = `<form class="card auth" data-submit="authReset" novalidate><h2 class="ch">${T('authResetTitle')}</h2><p class="fine">${T('authResetBody')}</p>
-      ${pwField('auth-pw', 'new-password', 'authNewPassword')}<p class="err" id="auth-err" role="alert"></p>
-      <button type="submit" class="btn primary big">${T('authResetDo')}</button>
+      ${userField('')}${pwField('auth-pw', 'new-password', 'authNewPassword')}${err}
+      ${ACC.dead ? `<button type="button" class="btn primary big" data-act="authMode" data-v="forgot">${T('authNewLink')}</button>` : `<button type="submit" class="btn primary big">${T('authResetDo')}</button>`}
       <button type="button" class="btn" data-act="authMode" data-v="login">${T('authBackLogin')}</button></form>`;
     else if (m === 'forgot') form = `<form class="card auth" data-submit="authForgot" novalidate><h2 class="ch">${T('authForgotTitle')}</h2><p class="fine">${T('authForgotBody')}</p>
-      ${emailField()}<p class="err" id="auth-err" role="alert"></p>
+      ${emailField()}${err}
       <button type="submit" class="btn primary big">${T('authForgotDo')}</button>
       <button type="button" class="btn" data-act="authMode" data-v="login">${T('authBackLogin')}</button></form>`;
     else form = `<form class="card auth" data-submit="${m === 'signup' ? 'authSignup' : 'authLogin'}" novalidate>
       ${seg('authMode', [['login', t('authLogin')], ['signup', t('authSignup')]], m, 'full')}
-      ${google ? `<div class="g-wrap"><div id="g-btn"></div></div><div class="or"><span>${T('authOr')}</span></div>` : ''}
+      ${m === 'login' && ACC.ended ? `<p class="note" role="status">${T('authEnded')}</p>` : ''}${google ? `<div class="g-wrap"><div id="g-btn"></div></div><div class="or"><span>${T('authOr')}</span></div>` : ''}
       ${m === 'signup' ? `<label class="field"><span>${T('authName')} <small>(${T('optional')})</small></span><input id="auth-name" autocomplete="name" maxlength="60"></label>` : ''}
       ${emailField()}${pwField('auth-pw', m === 'signup' ? 'new-password' : 'current-password')}
       ${m === 'signup' ? `<p class="fine">${T('authPwHint')}</p>` : ''}
-      <p class="err" id="auth-err" role="alert"></p>
+      ${err}
       <button type="submit" class="btn primary big">${T(m === 'signup' ? 'authSignupDo' : 'authLoginDo')}</button>
       ${m === 'login' && ACC.cfg.reset ? `<button type="button" class="btn link" data-act="authMode" data-v="forgot">${T('authForgot')}</button>` : ''}
       ${m === 'login' ? `<button type="button" class="btn big" data-act="demo">${T('obDemo')}</button>` : ''}</form>`;
     return `<main class="onboard auth-page"><div class="ob-head"><div class="brand">${wordmark('wm-hero')}${betaTag()}</div>${seg('lang', Object.keys(I18N).map(k => [k, I18N[k].label]), lang())}</div>
       ${nightScene()}<h1 class="ob-t">${T('authTitle')}</h1><p class="lede">${T('authBody')}</p>
-      ${ACC.offline ? `<p class="fine center">${T('authOffline')}</p>` : ''}${form}
+      ${ACC.offline && !ACC.say ? `<p class="fine center">${T(navigator.onLine === false ? 'authOffline' : 'authErr_unreachable')}</p>` : ''}${form}
       <p class="fine center">${T('authPrivacy')}</p>${betaNote()}</main>`;
   }
   // Google's sign-in button, loaded only when the server has a Client ID.
@@ -2341,9 +2648,10 @@ ${text}`;
     return `<section class="card" id="account-card"><h2 class="ch">${T('accountTitle')}</h2>
       <p class="fine">${T('accountAs', { who: u.name ? u.name + ' · ' + u.email : u.email })}</p>
       <div class="btn-row">${u.password ? `<button type="button" class="btn" data-act="openPw">${spr('sliders')}<span>${T('changePw')}</span></button>` : ''}
-        <button type="button" class="btn" id="logout-btn" data-act="logout">${spr('chevEnd')}<span>${T('logout')}</span></button>
-        <button type="button" class="btn danger" data-act="openDelAcct">${spr('trash')}<span>${T('deleteAccount')}</span></button></div></section>`;
+        <button type="button" class="btn" id="logout-btn" data-act="logout">${spr('chevEnd')}<span>${T('logout')}</span></button></div></section>`;
   }
+  // Last on the page, far from signing out: people pressed one for the other.
+  const deleteAccountRow = () => (SERVER && ACC.user ? `<div class="btn-row" id="del-acct"><button type="button" class="btn danger" data-act="openDelAcct">${spr('trash')}<span>${T('deleteAccount')}</span></button></div>` : '');
   function cloudText() {
     if (CL.state === 'none') return T('dataLocal');
     const k = CL.state === 'on' ? (CL.why === 'tooBig' ? 'cloudTooBig' : 'cloudOn') : CL.state === 'wait' ? 'cloudWait'
@@ -2351,6 +2659,7 @@ ${text}`;
     return T(k, { time: CL.last ? fmtTime(CL.last) : '' }) + (CL.state === 'on' && CL.last ? ' ' + T('cloudLast', { time: fmtTime(CL.last) }) : '');
   }
   function cloudPaint() {
+    if (document.getElementById('acct-load') && !sheets.length) render();
     const el = document.getElementById('cloud-st'); if (el) { el.innerHTML = cloudText(); el.dataset.state = CL.state; }
     if (UI.tab === 'home' && !sheets.length && !document.getElementById('backup-bar') !== !backupNudge()) render();
   }
@@ -2423,8 +2732,9 @@ ${text}`;
 
   /* ================= Toast ================= */
   let toastTimer = 0, toastFn = null;
+  const toastOff = () => { clearTimeout(toastTimer); toastEl.classList.remove('show'); toastFn = null; };
   function toast(msg, action) {
-    toastEl.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button" data-act="toastAct">${esc(action.label)}</button>` : ''}`;
+    toastEl.innerHTML = `<span>${esc(msg)}${disk.full ? `<br>${T('storageWarn')}` : ''}</span>${action ? `<button type="button" data-act="toastAct">${esc(action.label)}</button>` : ''}`;
     toastFn = action ? action.fn : null;
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
@@ -2746,7 +3056,7 @@ ${text}`;
     if (a.provider === 'anthropic' && !a.model) a.model = AI_MODEL;
     save(); const c = document.getElementById('ai-card'); if (c) c.innerHTML = `<h2 class="ch">${spr('sparkle', 'spr c-k')}${T('aiTitle')}</h2>${aiForm()}`;
   };
-  A.lang = el => { S.settings.lang = el.dataset.v; save(); clearTimeout(toastTimer); toastEl.classList.remove('show'); toastFn = null; render(); };
+  A.lang = el => { S.settings.lang = el.dataset.v; save(); toastOff(); render(); };
   A.install = async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) { /* ignore */ } installEvt = null; render(); };
   A.exportFile = async () => {
     const name = `qoot-backup-${todayKey()}.json`;
@@ -2766,13 +3076,16 @@ ${text}`;
   A.snoozeBackup = () => { backedUp(); render(); };
   A.copyRescue = async () => { try { await navigator.clipboard.writeText(localStorage.getItem(RESCUE_KEY) || ''); toast(t('copiedData')); } catch (e) { toast(t('copyFailed')); } };
   A.importData = () => openImport();
+  A.openConflicts = () => openSheet(renderConflicts, { kind: 'conflicts', cls: 'tall' });
+  A.cfUse = el => settleConflict(el.dataset.id, true);
+  A.cfDrop = el => settleConflict(el.dataset.id, false);
   A.doImport = () => { const el = document.getElementById('imp-text'); doImport(el ? el.value : ''); };
   A.reset = async () => {
     if (!(await confirmBox({ title: t('resetQ'), body: t('resetBody'), ok: t('resetDo') }))) return;
     if (S.demo) { await leaveDemo(); return; } // only the sample data: never erases an account
     const lng = S.settings.lang; S = defaultState(); S.settings.lang = lng;
-    try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
-    save(); cloudWipe(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render();
+    const later = CL.rec && (CL.state !== 'on' || navigator.onLine === false);
+    cloudWipe(later); save(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); toast(t(later ? 'resetLater' : 'resetDone'));
   };
   const endOnboard = () => { S.onboarded = true; UI.obStep = 1; save(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0); };
   A.finishOnboard = () => {
@@ -2814,48 +3127,70 @@ ${text}`;
   // sets it aside and gives it back at the end, so sample data never replaces it.
   A.demo = () => {
     flushSave();
-    if (real()) { try { localStorage.setItem(ASIDE_KEY, JSON.stringify(S)); } catch (e) { toast(t('storageWarn')); return; } }
-    seedDemo(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
+    if (real() || unsent()) { try { localStorage.setItem(ASIDE_KEY, disk.pack()); } catch (e) { toast(t('storageWarn')); return; } }
+    CL.rec = null; seedDemo(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
   };
   A.endDemo = async () => {
     if (await confirmBox({ title: t('demoStartQ'), body: t('demoStartBody'), ok: t('demoClear') })) await leaveDemo();
   };
-  async function leaveDemo() {
+  // Puts back what the tour set aside, with its sync record. False when there is nothing.
+  function takeAside() {
     const lng = S.settings.lang; let kept = null;
     try { kept = JSON.parse(localStorage.getItem(ASIDE_KEY) || 'null'); } catch (e) { /* nothing usable */ }
-    S = kept ? migrate(kept) : defaultState(); S.settings.lang = lng; save();
-    try { localStorage.removeItem(ASIDE_KEY); } catch (e) { /* ignore */ }
+    if (!kept) return false;
+    S = migrate(kept); S.settings.lang = lng; CL.rec = (kept._sync && kept._sync.rec) || null; disk.write();
+    if (!disk.full) localStorage.removeItem(ASIDE_KEY);
+    return true;
+  }
+  async function leaveDemo() {
+    const lng = S.settings.lang; if (!takeAside()) { S = defaultState(); S.settings.lang = lng; }
+    if (!CL.rec && CL.uid) CL.rec = recLoad(CL.uid); save(); if (CL.uid) cloudSync();
     scheduleRemind(); await gcPhotos(); UI.tab = 'home'; UI.date = todayKey(); render(); window.scrollTo(0, 0);
   }
-  A.authMode = el => { ACC.mode = el.dataset.v; render(); const f = document.getElementById('auth-email'); if (f && ACC.mode !== 'login') f.focus(); };
+  A.authMode = el => {
+    if (ACC.mode === 'reset') endReset();
+    ACC.mode = el.dataset.v; ACC.say = null;
+    if (ACC.user && !needAuth() && !CL.uid) serverSync(); else render();
+    const f = document.getElementById('auth-email'); if (f && ACC.mode !== 'login') f.focus();
+  };
   F.authLogin = () => authDo('/api/login', { email: authVal('auth-email'), password: authVal('auth-pw') }, j => signedIn(j.user));
-  F.authSignup = () => authDo('/api/signup', { name: authVal('auth-name'), email: authVal('auth-email'), password: authVal('auth-pw') }, j => signedIn(j.user));
-  F.authForgot = () => authDo('/api/forgot', { email: authVal('auth-email') }, () => authMsg(t('authForgotSent'), true));
-  F.authReset = () => authDo('/api/reset', { token: ACC.reset, password: authVal('auth-pw') }, j => { signedIn(j.user); setTimeout(() => toast(t('authResetDone')), 60); });
+  F.authSignup = () => authDo('/api/signup', { name: authVal('auth-name'), email: authVal('auth-email'), password: authVal('auth-pw') }, j => signedIn(j.user, true));
+  F.authForgot = () => authDo('/api/forgot', { email: authVal('auth-email'), lang: lang() }, () => authMsg(() => t('authForgotSent'), true));
+  F.authReset = () => authDo('/api/reset', { token: ACC.reset, password: authVal('auth-pw') }, j => { document.querySelector('.auth [autocomplete=username]').value = j.user.email; signedIn(j.user); setTimeout(() => toast(t('authResetDone')), 60); });
+  A.loadAgain = () => { CL.tries = 0; cloudAgain(); render(); };
+  A.loadSkip = () => { CL.load = false; CL.late = true; render(); window.scrollTo(0, 0); };
   A.logout = async () => {
     flushSave();
     if (CL.state === 'on') { clearTimeout(CL.timer); await cloudFlush(); }
-    const pending = !!(CL.rec && CL.rec.dirty.size);
-    if (!(await confirmBox({ title: t('logoutQ'), body: t(pending ? 'logoutPending' : 'logoutBody'), ok: t('logout') }))) return;
-    try { await apiCall('POST', '/api/logout'); } catch (e) { /* the cookie ends on its own */ }
-    clearLocal(); forgetUser();
+    for (let said = ''; ;) { // asked again if another tab changed the answer meanwhile
+      const pending = pendingDocs().length > 0, wipe = !!CL.rec && CL.rec.wipe, n = myPhotos().length;
+      const body = [wipe && t('logoutWipe'), pending && t('logoutPending'), !wipe && !pending && t('logoutBody'), n && t('logoutPhotos', { n: fmt(n) })].filter(Boolean).join(' ');
+      if (body === said) break;
+      said = body;
+      const more = n ? `<div class="sh-actions"><button type="button" class="btn grow" data-act="exportFile">${spr('download')}<span>${T('exportFile')}</span></button></div>` : '';
+      if (!(await confirmBox({ title: t('logoutQ'), body, more, ok: t('logout') })) || syncLater() === false) return; // false: another tab signed in as someone else
+    }
+    clearLocal(); try { localStorage.setItem(BYE_KEY, '1'); } catch (e) { /* storage blocked */ }
+    forgetUser(); ACC.busy = true; authLock(); // no sign-in until the server answered: it would end the new session
+    const slow = setTimeout(() => authMsg(() => t('loggingOut'), true), 700);
+    await sayBye(true); clearTimeout(slow); ACC.busy = false; authLock(); authMsg(null);
   };
-  A.openPw = () => openSheet(() => `<form data-submit="changePw" novalidate><div class="sh-head"><h2>${T('changePw')}</h2>${closeBtn()}</div>
-      ${pwField('pw-cur', 'current-password', 'authCurrentPassword')}${pwField('pw-new', 'new-password', 'authNewPassword')}<p class="fine">${T('authPwHint')}</p>
+  A.openPw = () => openSheet(() => `<form class="acct" data-submit="changePw" novalidate><div class="sh-head"><h2>${T('changePw')}</h2>${closeBtn()}</div>
+      ${userField(ACC.user.email)}${pwField('pw-cur', 'current-password', 'authCurrentPassword')}${pwField('pw-new', 'new-password', 'authNewPassword')}<p class="fine">${T('authPwHint')}</p>
       <p class="err" id="pw-err" role="alert"></p><div class="sh-actions"><button type="submit" class="btn primary grow">${T('save')}</button></div></form>`, { kind: 'pw', onMount: l => l.querySelector('#pw-cur').focus() });
-  F.changePw = async () => {
-    const err = document.getElementById('pw-err');
-    try { const j = await apiCall('POST', '/api/password', { current: authVal('pw-cur'), password: authVal('pw-new') }); setUser(j.user); closeSheet(); toast(t('pwChanged')); }
-    catch (e) { if (e.code === 'signedOut') { sessionEnded(); return; } if (err) err.textContent = authErrText(e); }
-  };
-  A.openDelAcct = () => openSheet(() => `<form data-submit="deleteAccount" novalidate><div class="sh-head"><h2>${T('deleteAccountQ')}</h2>${closeBtn()}</div>
-      <p>${T('deleteAccountBody')}</p>${ACC.user && ACC.user.password ? pwField('del-pw', 'current-password', 'authCurrentPassword') : ''}
+  F.changePw = () => authDo('/api/password', { current: authVal('pw-cur'), password: authVal('pw-new') }, j => { setUser(j.user); if (topSheet('pw')) closeSheet(); toast(t('pwChanged')); });
+  A.openDelAcct = () => openSheet(() => `<form class="acct" data-submit="deleteAccount" novalidate><div class="sh-head"><h2>${T('deleteAccountQ')}</h2>${closeBtn()}</div>
+      <p>${T('deleteAccountBody')}</p>
+      ${ACC.user && ACC.user.google && ACC.user.deletePassword ? `<p class="fine">${T('deleteLinked')}</p><button type="button" class="btn link" data-act="deleteReset">${T('authForgotDo')}</button>` : ''}
+      ${ACC.user && (ACC.user.password || ACC.user.deletePassword) ? pwField('del-pw', 'current-password', 'authCurrentPassword') : ''}
       <p class="err" id="del-err" role="alert"></p><div class="sh-actions"><button type="submit" class="btn danger-fill grow">${T('deleteAccountDo')}</button></div></form>`, { kind: 'delacct', cls: 'small' });
-  F.deleteAccount = async () => {
-    const err = document.getElementById('del-err');
-    try { await apiCall('DELETE', '/api/account', { password: authVal('del-pw') }); clearLocal(); forgetUser(); setTimeout(() => toast(t('accountDeleted')), 60); }
-    catch (e) { if (e.code === 'signedOut') { sessionEnded(); return; } if (err) err.textContent = authErrText(e); }
-  };
+  A.deleteReset = () => authDo('/api/forgot', { email: ACC.user.email, lang: lang() }, () => authMsg(() => t('deleteResetSent'), true));
+  F.deleteAccount = () => authDo('/api/account', { password: authVal('del-pw') }, () => {
+    try { // another tab may hold something of it, or set it aside when it sees this
+      const all = JSON.parse(localStorage.getItem(HELD_KEY) || '{}'); delete all[ACC.user.id]; localStorage.setItem(GONE_KEY, ACC.user.id);
+      if (Object.keys(all).length) localStorage.setItem(HELD_KEY, JSON.stringify(all)); else localStorage.removeItem(HELD_KEY);
+    } catch (e) { /* storage blocked */ }
+    clearLocal(); forgetUser(); setTimeout(() => toast(t('accountDeleted')), 60); }, 'DELETE');
   A.confirmYes = () => { if (confirmYes) confirmYes(); };
   A.confirmNo = () => closeSheet();
   A.toastAct = () => { const fn = toastFn; toastFn = null; toastEl.classList.remove('show'); if (fn) fn(); };
@@ -3125,7 +3460,7 @@ ${text}`;
 
   let lineObs = null;
   function afterRender() {
-    if (needAuth()) mountGoogle();
+    if (needAuth()) { authBack(); mountGoogle(); }
     if (lineObs) { lineObs.disconnect(); lineObs = null; }
     const lines = Object.keys(CHARTS).filter(id => CHARTS[id].line && document.getElementById(id));
     if (!lines.length) return;
@@ -3135,22 +3470,28 @@ ${text}`;
 
   let lastToday = todayKey();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') { flushSave(); CL.hiddenAt = Date.now(); if (CL.state === 'on') { clearTimeout(CL.timer); cloudFlush(); } return; }
-    if (CL.state === 'on' && CL.merged && CL.hiddenAt && Date.now() - CL.hiddenAt > 5 * 60000 && !CL.busy) { CL.state = 'wait'; cloudSync(); } // another device may have logged meanwhile
+    if (document.visibilityState !== 'visible') { flushSave(); if (CL.state === 'on') { clearTimeout(CL.timer); cloudFlush(); } return; }
+    if (CL.state === 'on' && CL.merged && Date.now() - CL.readAt > 60000 && !CL.busy) cloudSync(); // another device may have logged meanwhile
+    if (CL.state === 'fail') cloudAgain();
     const now = todayKey();
     if (now !== lastToday) { if (UI.date === lastToday) UI.date = now; lastToday = now; if (!sheets.length) render(); }
     scheduleRemind();
   });
+  window.addEventListener('online', () => { if (!ACC.busy) { if (needAuth()) serverStart(); else sayBye(); } if (CL.state === 'fail') { CL.tries = 0; cloudAgain(); } });
+  // Another tab saved: take its changes in now, so the two rarely differ.
+  window.addEventListener('storage', e => { if (e.key === STORE_KEY && e.newValue && e.newValue !== disk.raw) syncLater(); });
   let installEvt = null;
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if ((!S.onboarded || UI.tab === 'settings' || UI.tab === 'home') && !sheets.length) render(); });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!needAuth() && (!S.onboarded || UI.tab === 'settings' || UI.tab === 'home') && !sheets.length) render(); });
   window.addEventListener('appinstalled', () => { installEvt = null; if (!sheets.length) render(); });
   if (!SINGLE && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => { /* offline mode unavailable */ }); });
   }
 
   // A small handle for debugging and for tests.
-  window.Qoot = { version: VERSION, get state() { return S; }, get cloud() { return { state: CL.state, why: CL.why, dirty: CL.rec ? [...CL.rec.dirty] : [] }; }, goals, weekStart, stats: days => stats(days), periodDays, parse: text => splitItems(text).map(parseItem).map(p => ({ p, r: resolveLocal(p) })) };
+  window.Qoot = { version: VERSION, get state() { return S; }, get cloud() { return { state: CL.state, why: CL.why, dirty: pendingDocs() }; }, goals, weekStart, stats: days => stats(days), periodDays, parse: text => splitItems(text).map(parseItem).map(p => ({ p, r: resolveLocal(p) })) };
 
+  // Before anything can be changed: note what an update from 2.7.0 left waiting.
+  if (SERVER && ACC.user && !CL.rec && real()) { let owner = null; try { owner = localStorage.getItem(OWNER_KEY); } catch (e) { /* storage blocked */ } if (owner === ACC.user.id) { CL.rec = recLoad(owner); disk.write(); } }
   render();
   loadPhotos();
   cloudStart();

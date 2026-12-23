@@ -60,8 +60,11 @@ h1, h2, h3 { font-family: var(--pixel); font-weight: 600; line-height: 1.1; text
 .brand { color: var(--moon); display: inline-flex; align-items: center; gap: 8px; }
 .beta-tag { padding: 2px 8px; background: var(--plum); color: var(--ink); font-size: 12px; line-height: 1.6; clip-path: var(--n1); }
 .beta-note { margin-top: 14px; }
+.legal { --pixel: 'Handjet Latin', 'Readex Pro', system-ui, sans-serif; } /* no script here to spot Safari, see html.wk-ar */
+.legal ul { margin: 0; padding-inline-start: 20px; }
+.legal li + li { margin-top: 6px; }
 .beta-note a { color: var(--moon); word-break: break-all; }
-.wm { display: block; height: 30px; width: auto; }
+.wm { display: block; height: 39px; width: auto; }
 .date-chip { position: relative; display: flex; flex-direction: column; align-items: flex-end; padding: 6px 12px; background: var(--card); clip-path: var(--n1); cursor: pointer; }
 :root[dir=ltr] .date-chip { align-items: flex-start; }
 .date-chip b { font: 600 20px/1 var(--pixel); color: var(--moon); }
@@ -204,7 +207,7 @@ input[type=time], input[type=date] { color-scheme: dark; }
 .mlbl { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; white-space: nowrap; }
 .mval { min-width: 4.9em; color: var(--ink2); font: 500 19px/1 var(--pixel); white-space: nowrap; text-align: end; }
 .mval b { color: var(--ink); font-weight: 700; }
-@media (max-width: 360px) { .mrow { grid-template-columns: 5.4em minmax(0, 1fr) auto; gap: 8px; } .mlbl { font-size: 13.5px; } }
+@media (max-width: 360px) { .mrow { grid-template-columns: 6.6em minmax(0, 1fr) auto; gap: 8px; } .mlbl { font-size: 13.5px; } }
 
 .tiles { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 8px; margin: 0 0 18px; }
 .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border: 0; background: var(--card); color: var(--ink); clip-path: var(--n2); text-align: start; }
@@ -529,7 +532,8 @@ input[type=time], input[type=date] { color-scheme: dark; }
 /* ---------- onboarding & about ---------- */
 .ob-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 0 4px; color: var(--moon); }
 .ob-head .segs { margin: 0; flex: 0 1 220px; }
-.wm-hero { display: block; height: 44px; width: auto; }
+@media (max-width: 380px) { .ob-head .brand { flex: none; } }
+.wm-hero { display: block; height: 58px; width: auto; }
 .scene { display: block; width: 156px; height: 132px; margin: 12px auto 4px; }
 .ob-t { margin: 10px 0 6px; font-size: clamp(30px, 9vw, 40px); text-align: center; }
 .lede { margin: 0 0 18px; color: var(--ink2); text-align: center; }
@@ -537,12 +541,14 @@ input[type=time], input[type=date] { color-scheme: dark; }
 .about { text-align: center; }
 .about .scene { margin-top: 4px; }
 .about-logo { color: var(--moon); }
-.wm-big { display: block; height: 40px; width: auto; margin: 8px auto 10px; }
+/* Google's frame is a light page: in a dark one the browser paints white behind it. */
+#g-btn { color-scheme: light; }
+.wm-big { display: block; height: 54px; width: auto; margin: 8px auto 10px; }
 
 /* ---------- toast ---------- */
 #toast { position: fixed; z-index: 60; left: 50%; bottom: calc(var(--navh) + 86px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 12px; width: min(440px, calc(100% - 32px)); min-height: 50px; padding-block: 8px; padding-inline: 16px 8px; background: var(--moon); color: var(--bg); font-weight: 600; font-size: 15px; clip-path: var(--n2); opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity .15s steps(3, end), transform .15s steps(3, end); }
 #toast.show { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
-#toast button { min-height: 38px; margin-inline-start: auto; padding: 0 12px; border: 0; background: var(--bg); color: var(--moon); font: 600 18px/1 var(--pixel); clip-path: var(--n1); }
+#toast button { flex: none; min-height: 38px; margin-inline-start: auto; padding: 0 12px; border: 0; background: var(--bg); color: var(--moon); font: 600 18px/1 var(--pixel); clip-path: var(--n1); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -557,7 +563,7 @@ input[type=time], input[type=date] { color-scheme: dark; }
   .rp { color: #111; font: 10.5pt/1.45 var(--font); }
   .rp-h { display: flex; align-items: center; gap: 18px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 3px solid #111; }
   .rp-wm { color: #141322; }
-  .wm-print { display: block; height: 40px; width: auto; }
+  .wm-print { display: block; height: 54px; width: auto; }
   .rp h1 { margin: 0; font-size: 20pt; }
   .rp-t p { margin: 2px 0 0; color: #444; }
   .rp h2 { margin: 18px 0 6px; font-size: 14pt; }
@@ -581,6 +587,7 @@ input[type=time], input[type=date] { color-scheme: dark; }
 .auth .segs { margin-bottom: 6px; }
 .auth .btn.big { margin-top: 6px; }
 .btn.link { background: none; box-shadow: none; color: var(--ink2); text-decoration: underline; text-underline-offset: 4px; min-height: 40px; }
+.btn.link:focus-visible { box-shadow: inset 0 0 0 3px var(--pink); }
 .err.ok { color: var(--ink); }
 .g-wrap { display: flex; justify-content: center; min-height: 44px; margin: 6px 0; }
 .or { display: flex; align-items: center; gap: 10px; margin: 6px 0; color: var(--ink2); font-size: 14px; }

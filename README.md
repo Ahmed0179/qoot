@@ -63,20 +63,16 @@
 
 ## جرّبه على جهازك
 
-يحتاج Node.js 18 أو أحدث فقط، بلا تثبيت مكتبات ولا خطوة بناء:
+هذه نسخة 3.0 (قيد التطوير) على Cloudflare Workers وD1. التشغيل المحلي يحتاج Node.js 24 فقط، بلا تثبيت مكتبات:
 
 ```bash
-# من داخل مجلد المشروع
-PORT=8000 node server.js
-# ثم افتح http://localhost:8000
+npm run dev
+# ثم افتح http://localhost:8787
 ```
 
-`server.js` يقدّم ملفات التطبيق ويدير الحسابات، ويحفظ كل شيء في مجلد `data/` (لا يُرفع إلى GitHub ولا يظهر للزوار):
+الحسابات والبيانات في قاعدة محلية داخل `.local/`، وخدمة كلمات المرور بديل تجريبي ينسى الحسابات عند الإيقاف. البنية والنشر والحدود المجانية والنسخ الاحتياطي في [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
 
-- `data/users.json` الحسابات (كلمات المرور مشفّرة بـ scrypt)، و`data/users/<id>/` بيانات كل مستخدم.
-- `data/config.json` إعدادات اختيارية: `googleClientId` لتسجيل الدخول بحساب Google، و`resendKey` و`mailFrom` لإرسال رسائل «نسيت كلمة المرور» عبر [Resend](https://resend.com)، و`appUrl` لعنوان الموقع (مثل `https://example.com`، وهو مطلوب لرسائل الاستعادة). يمكن وضعها أيضًا في متغيرات البيئة `GOOGLE_CLIENT_ID` و`RESEND_API_KEY` و`MAIL_FROM` و`APP_URL`.
-
-وإن شغّلته بخادم ملفات عادي (مثل `python3 -m http.server`) يعمل بلا حسابات، وتبقى البيانات في المتصفح فقط.
+وإن شغّلته بخادم ملفات عادي (مثل `python3 -m http.server`) يعمل بلا حسابات، وتبقى البيانات في المتصفح فقط. وإن نشرته باسمك فعدّل `privacy.html` لأنها تصف هذا الموقع.
 
 اضغط «جرّب ببيانات تجريبية» لتشوف التطبيق ممتلي ببيانات ستة أسابيع، وتقدر تمسحها وتبدأ ببياناتك من الشريط اللي فوق.
 
@@ -118,7 +114,7 @@ PORT=8000 node server.js
 
 ## ملاحظات
 
-- **النشاط ينكتب يدويًا**: ما فيه طريقة يتصل فيها الموقع مباشرة بساعتك (قارمن أو غيرها) لأنه يحتاج خادم وتصريح من الشركة المصنّعة، والتطبيق مصمم بدون خادم خلاص. تفتح تطبيق الساعة أو الصحة، تشوف الدقائق والسعرات المحروقة لنشاطك، وتكتبها هنا — نفس فكرة الوزن والخطوات القديمة.
+- **النشاط ينكتب يدويًا**: ما فيه طريقة يتصل فيها الموقع مباشرة بساعتك (قارمن أو غيرها) لأنه يحتاج تصريح من الشركة المصنّعة. تفتح تطبيق الساعة أو الصحة، تشوف الدقائق والسعرات المحروقة لنشاطك، وتكتبها هنا — نفس فكرة الوزن والخطوات القديمة.
 - **مسح الباركود** يستخدم `BarcodeDetector` في المتصفحات اللي تدعمه، وفي غيرها يحمّل مكتبة [barcode-detector](https://github.com/Sec-ant/barcode-detector) عند أول مسح. وتقدر دائمًا تكتب الرقم بيدك.
 - **الصور** تتصغر وتتقص مربع (560 بكسل) قبل الحفظ، وتنحفظ في IndexedDB داخل المتصفح.
 - **حساب السعرات من الماكروز**: البروتين والكارب 4 سعرات للجرام، والدهون 9.
@@ -127,8 +123,10 @@ PORT=8000 node server.js
 
 ```
 index.html                الصفحة
+privacy.html              صفحة الخصوصية
 css/styles.css            التصميم (خطته وألوانه في أول الملف)
 js/app.js                 منطق التطبيق كاملًا، ومعه رسومات البكسل
+js/sync.js                دمج بيانات الأجهزة وكشف التعارض
 js/i18n.js                نصوص الواجهة (العربية والإنجليزية)
 js/brand.js               شعار «قوت» كمسارات SVG
 sw.js                     العمل بدون إنترنت
@@ -136,18 +134,37 @@ manifest.webmanifest      بيانات التثبيت
 icons/                    الشعار والأيقونات
 fonts/                    خطا Handjet وReadex Pro (رخصة OFL)
 scripts/build-single.mjs  يبني نسخة من ملف واحد في dist/
+scripts/build.mjs         يجمع الملفات العامة وترويسات الأمان في dist/public
+src/worker.js             واجهة /api على Cloudflare Workers
+src/firebase.js           كلمات المرور ورسائل الاستعادة عبر Firebase Authentication
+migrations/               جداول D1
+dev/                      تشغيل محلي ببدائل لـ D1 وFirebase، وقياس الاستهلاك
 tools/make_logo.py        يعيد بناء الشعار والأيقونات من خط Handjet
 tools/screenshots.py      يلتقط صور هذا الملف
 tests/e2e.py              اختبار آلي في المتصفح (Playwright)
-tests/server.mjs          اختبار الخادم والحماية (node tests/server.mjs)
+tests/api.mjs             اختبار الواجهة والحماية والطلبات المتزامنة (node tests/api.mjs)
+tests/merge.mjs           اختبار قواعد الدمج على آلاف السيناريوهات العشوائية
+tests/sync.py             اختبار الحساب نفسه على أكثر من جهاز وتبويب
 tests/accounts.py         اختبار الحسابات والتجربة والمزامنة في المتصفح
+tests/package.py          اختبار الملفات المبنية: التثبيت والعمل دون إنترنت والشاشات
+tests/devices.py          جهازان بحساب واحد خطوة بخطوة، وعدد الطلبات في يوم عادي
 ```
 
 ما فيه مكتبات ولا خطوة بناء: JavaScript عادي يقرؤه أي أحد ويعدّل عليه.
 
+## المزامنة بين الأجهزة
+
+- كل مستند على الخادم (الإعدادات، الأطعمة، الوجبات، وكل نصف شهر) له رقم إصدار يصنعه الخادم. لا يُقبل حفظ مبني على إصدار قديم، فيدمج التطبيق الجديد ثم يعيد الإرسال.
+- الدمج على مستوى السجل الواحد: وجبة، كوب ماء، تمرين، وزن يوم، هدف. ما أضيف أو عُدّل أو حُذف في جهاز يصل إلى البقية دون أن يمسح ما في غيره.
+- إذا عُدّل السجل نفسه على جهازين بشكل مختلف تُحفظ النسختان، ويظهر شريط في الرئيسية لتختار. وإذا عُدّل في جهاز وحُذف في آخر يبقى المعدّل ويُسأل عنه.
+- يعمل كل شيء دون إنترنت، ويُرسل عند العودة. ترتيب الأحداث لا يعتمد على ساعة الجهاز.
+- يرى الجهاز المفتوح تغييرات غيره عند إعادة فتحه أو العودة إليه أو عند الحفظ، وليس لحظيًا. الصور تبقى في جهازها.
+
 ## الخصوصية
 
-على الموقع، تُحفظ بيانات كل مستخدم في حسابه على الخادم، ولا يراها أي مستخدم آخر، ونسخة منها في المتصفح ليعمل التطبيق بلا إنترنت. البيانات غير مشفّرة على قرص الخادم، فمن يديره يستطيع قراءتها؛ أما كلمات المرور فلا تُحفظ إلا بصمتها (scrypt). الصور لا تخرج من جهازك، ومفتاح الذكاء الاصطناعي لا يصل إلى خادم قوت بل يُرسل مباشرة إلى الخدمة التي اخترتها. البيانات التجريبية لا تُزامن مع أي حساب. ولا تخرج من جهازك طلبات أخرى إلا في هذه الحالات:
+صفحة الخصوصية للموقع: [qoot.qoot-app.workers.dev/privacy](https://qoot.qoot-app.workers.dev/privacy).
+
+على الموقع، تُحفظ بيانات كل مستخدم في حسابه على الخادم، ولا يراها أي مستخدم آخر، ونسخة منها في المتصفح ليعمل التطبيق بلا إنترنت. البيانات غير مشفّرة على قرص الخادم، فمن يديره يستطيع قراءتها؛ أما كلمات المرور فلا تصل إلى قاعدة البيانات: تتحقق منها وتحفظ بصمتها خدمة Firebase Authentication من Google، ومعها البريد. الصور لا تخرج من جهازك، ومفتاح الذكاء الاصطناعي لا يصل إلى خادم قوت بل يُرسل مباشرة إلى الخدمة التي اخترتها. البيانات التجريبية لا تُزامن مع أي حساب. ولا تخرج من جهازك طلبات أخرى إلا في هذه الحالات:
 
 - **البحث في Open Food Facts**: كلمة البحث أو رقم الباركود.
 - **الذكاء الاصطناعي** (إذا فعّلته): الأكل اللي ما لقاه في أطعمتك، ومعه قائمة أطعمتك المحفوظة بقيمها (حتى 150 طعامًا) عشان يحسب منها، ويروح للخدمة اللي اخترتها. ما يُرسل اسمك ولا وزنك ولا بقية سجلك.
@@ -193,7 +210,7 @@ tests/accounts.py         اختبار الحسابات والتجربة وال�
 
 **AI (optional):** in *Settings → AI*, choose **Claude** (an API key from [console.anthropic.com](https://console.anthropic.com); default model `claude-haiku-5-5`) or **OpenAI-compatible** (any `/chat/completions` service: base URL, key and model; also a local model through Ollama at `http://localhost:11434/v1` with the app's address in `OLLAMA_ORIGINS`, or LM Studio with CORS on). The key is stored only in your browser, is left out of backups, and requests go straight from your device to the provider. Use a key with a spending limit.
 
-**Run it:** `PORT=8000 node server.js` (Node 18+) in this folder, then open `http://localhost:8000`. No build step, no dependencies. The server keeps accounts and data in `data/` (never served, not in git); optional settings in `data/config.json` or env vars: `GOOGLE_CLIENT_ID` (Google sign-in), `RESEND_API_KEY` + `MAIL_FROM` + `APP_URL` (password-reset emails need all three). Served by any static file server instead, it runs without accounts and keeps data in the browser.
+**Run it:** `npm run dev` (Node 24, nothing to install), then open `http://localhost:8787`. This is 3.0, in development, on Cloudflare Workers and D1: see [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) for the design, deployment, free limits and backups. Served by any static file server instead, it works without accounts and keeps data in the browser.
 
 **Deploy:** push to GitHub, then *Settings → Pages → Deploy from a branch → main / (root)*. Install, offline use and camera scanning need `https`.
 
@@ -201,7 +218,7 @@ tests/accounts.py         اختبار الحسابات والتجربة وال�
 
 **Tests:** `pip install playwright && playwright install chromium && python3 tests/e2e.py` (outside services are mocked).
 
-**Privacy:** on the site, each person's data is kept in their account on the server (no other user can see it), with a copy in the browser for offline use; photos stay on the device, and the AI key never reaches Qoot's server: it goes only to the provider you chose. Data isn't encrypted on the server's disk, so whoever runs the server can read it; passwords are kept only as scrypt hashes. Sample data is never synced. Besides that, these leave your device: Open Food Facts searches (the search words or barcode); AI requests to your provider (the foods that weren't matched, plus up to 150 saved foods with their values — not your name, weight or the rest of your log); the barcode library, loaded from jsDelivr when your browser has no scanner of its own; and Google's sign-in button, only when the server's owner enabled it.
+**Privacy** ([the site's page](https://qoot.qoot-app.workers.dev/privacy#en)): on the site, each person's data is kept in their account on the server (no other user can see it), with a copy in the browser for offline use; photos stay on the device, and the AI key never reaches Qoot's server: it goes only to the provider you chose. Data isn't encrypted on the server's disk, so whoever runs the server can read it; passwords never reach the database: Google's Firebase Authentication checks them and keeps their hashes, with the email. Sample data is never synced. Besides that, these leave your device: Open Food Facts searches (the search words or barcode); AI requests to your provider (the foods that weren't matched, plus up to 150 saved foods with their values — not your name, weight or the rest of your log); the barcode library, loaded from jsDelivr when your browser has no scanner of its own; and Google's sign-in button, only when the server's owner enabled it.
 
 **On the Claude link** browser storage can be wiped, so if you own the link (or it's shared with you as an editor) and you're signed in, a copy of your data is also kept in your own private space of the link's database on Claude. It comes back after a cleared browser and follows you to other devices. Photos and the AI key never leave your browser. People on the public link without edit access keep their data in their browser, and the app nudges them to save a backup every week.
 
@@ -209,7 +226,7 @@ tests/accounts.py         اختبار الحسابات والتجربة وال�
 
 **End of day:** the **End of day** button on Home opens a short step-by-step review with a progress indicator and Back, Next, Skip and Save the day: (1) a summary of what you actually logged (food, water, activity, steps, burn) and what's missing; (2) today's steps, typed in; (3) activity: add, edit or remove one, or skip if you didn't train; (4) the watch's total burn, with burn versus food and the deficit or surplus. The watch total already covers resting and active burn, so workout calories are never added to it again. Steps 2–4 only appear when that option is on. Nothing is written until Save the day, and saving sets values rather than adding them, so reopening the review never creates duplicates. Between midnight and 4 am it reviews the day before, with the date shown on top. **Daily reminder (optional):** turn it on in *Settings → Activity tracking* with a time; notification permission is only asked for then. The notification arrives only while the app is open or in the background, since browsers can't wake a closed web app on a schedule without a Web Push server (not implemented). If you miss it or block notifications, the Home button stands out instead of any pop-up. **Sample data:** six weeks of varied everyday meals (oats and fruit, eggs and whole-grain bread, chicken or fish with rice and vegetables, beans and yogurt), each built from foods with standard nutrition values so calories and macros add up. It's for a tour only, not a meal plan or advice; *Start with my own data* clears it.
 
-**Notes:** workouts are entered by hand — there's no direct link between the app and a smartwatch (Garmin or otherwise), since that needs a backend and the manufacturer's API approval, and Qoot is deliberately backend-free. Open your watch or health app, read off the minutes and calories burned, and type them in. Barcode scanning uses `BarcodeDetector`, or loads [barcode-detector](https://github.com/Sec-ant/barcode-detector) on first scan where it's missing; you can always type the number.
+**Notes:** workouts are entered by hand — there's no direct link between the app and a smartwatch (Garmin or otherwise), since that needs the manufacturer's API approval. Open your watch or health app, read off the minutes and calories burned, and type them in. Barcode scanning uses `BarcodeDetector`, or loads [barcode-detector](https://github.com/Sec-ant/barcode-detector) on first scan where it's missing; you can always type the number.
 
 **Licences:** code under the [MIT License](LICENSE); Handjet and Readex Pro under the SIL Open Font License; the logo is «قوت» set in Handjet; product data from Open Food Facts under the ODbL.
 

@@ -1,0 +1,24 @@
+// Cloudflare settings. Nothing secret belongs here: FIREBASE_API_KEY is set with `wrangler secret put`.
+{
+  "name": "qoot",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Static files are served without running the Worker, so they don't use up the daily requests.
+  "assets": { "directory": "./dist/public", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "qoot", "database_id": "f4af88be-0752-447c-af81-42b1c6be46c9", "migrations_dir": "migrations" }
+  ],
+  // No "placement": running it near the database was measured and is slower for most requests (docs/CLOUDFLARE.md, "Speed").
+  // Reads and saves per person per minute (approximate, per Cloudflare location). Sign-in limits are exact, in D1.
+  "ratelimits": [
+    { "name": "READS", "namespace_id": "3001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "WRITES", "namespace_id": "3002", "simple": { "limit": 300, "period": 60 } }
+  ],
+  // GOOGLE_CLIENT_ID is public (it is in every page that shows the button). Empty: no Google button.
+  "vars": { "GOOGLE_CLIENT_ID": "276153309203-7hsvkesd4afeuvjuv6udildgmqgm1riq.apps.googleusercontent.com" },
+  "triggers": { "crons": ["17 3 * * *"] },
+  "observability": { "enabled": true }
+}

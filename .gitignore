@@ -4,3 +4,17 @@ tests/shots/
 __pycache__/
 .DS_Store
 data/
+.local/
+.wrangler/
+.dev.vars
+# secrets and local settings, never committed
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+config.json
+secrets.*
+*.bad

@@ -1,14 +1,20 @@
 {
   "name": "qoot",
-  "version": "2.7.0",
+  "version": "3.0.0-dev",
   "private": true,
-  "description": "Qoot: calories, macros, water, workouts and weight tracker",
-  "main": "server.js",
+  "type": "module",
+  "description": "Qoot: calories, macros, water, workouts and weight tracker, on Cloudflare Workers and D1",
   "scripts": {
-    "start": "node server.js"
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && node dev/server.mjs",
+    "test": "node tests/merge.mjs && node tests/api.mjs",
+    "db": "node dev/inspect.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "^4.176.2"
+  }
 }

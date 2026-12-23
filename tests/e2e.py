@@ -19,9 +19,10 @@ from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SHOTS = ROOT / 'tests' / 'shots'; SHOTS.mkdir(parents=True, exist_ok=True)
 subprocess.run(['node', str(ROOT / 'scripts' / 'build-single.mjs'), '--preview'], check=True)
-PORT = 8790
-server = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '-d', str(ROOT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PORT = int(os.environ.get('PORT_') or 8790); WWW = os.environ.get('QOOT_WWW') or str(ROOT)  # QOOT_WWW checks a built package instead
+server = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '-b', '127.0.0.1', '-d', WWW], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.8)
+# Sheets slide in steps, and a click on a slow computer can land between two of them: tests ask for no motion.
 problems, checks = [], []
 
 def ok(name, cond, detail=''):
@@ -75,7 +76,8 @@ try:
     with sync_playwright() as p:
         exe = os.environ.get('CHROME')
         b = p.chromium.launch(executable_path=exe, headless=True) if exe else p.chromium.launch(headless=True)
-        mob = dict(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        noon = f'Etc/GMT{time.gmtime().tm_hour - 12:+d}'  # somewhere it is midday: before 4 a.m. the end-of-day review is yesterday's
+        mob = dict(timezone_id=noon, reduced_motion='reduce', viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
 
         # ---------- First run on a phone ----------
         ctx = b.new_context(**mob, accept_downloads=True)
@@ -513,7 +515,7 @@ try:
         ctx.close()
 
         # ---------- Desktop with sample data ----------
-        dctx = b.new_context(viewport={'width': 1280, 'height': 900})
+        dctx = b.new_context(timezone_id=noon, reduced_motion='reduce', viewport={'width': 1280, 'height': 900})
         dp = dctx.new_page(); watch(dp, 'desktop')
         dp.goto(f'http://localhost:{PORT}/'); dp.click('#ob-demo'); dp.wait_for_selector('.week')
         ok('demo week runs Friday to Thursday', dp.evaluate('Qoot.state.settings.weekStart') == 5)
@@ -578,12 +580,13 @@ try:
         ectx.close()
 
         # A real (non-demo) day past the reminder time, at 1:30 am: the review is for the day before.
-        nctx = b.new_context(**mob)
+        nctx = b.new_context(**{**mob, 'timezone_id': None})  # the clock below is set in this computer's time
         np_ = nctx.new_page(); watch(np_, 'eod-night')
         np_.clock.install(time=datetime(2026, 3, 10, 1, 30))
         np_.goto(f'http://localhost:{PORT}/'); np_.wait_for_selector('.onboard')
         finish_setup(np_)
         np_.click('#eod-btn'); np_.wait_for_selector(top('#eod-s-sum'))
+        ok('the page really has 1:30 at night', np_.evaluate('new Date().getHours()') == 1)
         ok('after midnight the review covers the day before', '9' in np_.inner_text(top('#eod-date')) and 'مارس' in np_.inner_text(top('#eod-date')))
         ok('only the steps you follow are shown (workouts on by default)', np_.locator(top('#eod-prog span')).count() == 2)
         np_.click(top('#eod-next')); np_.wait_for_selector(top('#eod-s-act'))

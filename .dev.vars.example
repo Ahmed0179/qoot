@@ -1,0 +1,6 @@
+# For `wrangler dev`. Copy to .dev.vars (never committed). `npm run dev` needs none of this.
+# The Web API key from Firebase console > Project settings. Online: wrangler secret put FIREBASE_API_KEY
+FIREBASE_API_KEY=
+GOOGLE_CLIENT_ID=
+# Only on this computer, to use a stand-in for Firebase instead of the real one:
+# FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
