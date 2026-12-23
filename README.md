@@ -11,7 +11,7 @@
 
 تطبيق **مفتوح المصدر** لتتبع السعرات والماكروز والماء والنشاط الرياضي والوزن، بتصميم بكسلات ليلي: قمر يمتلي مع سعراتك، وقطة سوداء ترافقك. عربي أولًا ومعه الإنجليزي، يشتغل في المتصفح ويتثبت على الجوال كتطبيق، ولكل مستخدم حساب تُحفظ فيه بياناته على خادم صغير بلا أي مكتبات خارجية.
 
-> **موقع تجريبي:** [qoot.go.altare.global](https://qoot.go.altare.global) — ما زال قيد التطوير وقد تتغيّر بعض مزاياه.
+> **موقع تجريبي:** [qoot.qoot-app.workers.dev](https://qoot.qoot-app.workers.dev) — ما زال قيد التطوير وقد تتغيّر بعض مزاياه.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="200" alt="الرئيسية: القمر يمتلي مع السعرات">
@@ -175,7 +175,7 @@ tests/accounts.py         اختبار الحسابات والتجربة وال�
 
 **Qoot** (قوت, Arabic for *sustenance*, one's daily food) is an open-source tracker for calories, macros, water, workouts and weight, drawn in pixels: a moon that fills up with your calories and a black cat that keeps you company. It is Arabic-first with an English interface, runs in the browser, installs on a phone, and gives each person an account whose data lives on a small dependency-free server.
 
-> **Beta site:** [qoot.go.altare.global](https://qoot.go.altare.global) — still in development; some features may change.
+> **Beta site:** [qoot.qoot-app.workers.dev](https://qoot.qoot-app.workers.dev) — still in development; some features may change.
 
 **Features**
 - **Type what you ate**, like "5 eggs and 2 slices of brown toast". Your saved foods are matched on the device first, offline; anything else goes to an AI model if you turn one on, and is marked "estimate". Log the items separately or save them as one meal.
